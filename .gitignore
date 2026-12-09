@@ -14,4 +14,5 @@ build/
 *.log
 *.tmp
 *.png
+!docs/assets/*.png
 *.csv
