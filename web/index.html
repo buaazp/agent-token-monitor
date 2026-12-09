@@ -1037,6 +1037,18 @@
         return params.toString();
       }
 
+      function notifyNativePrefs() {
+        window.webkit?.messageHandlers?.agentTokenMonitor?.postMessage({
+          action: "syncPrefs",
+          preset: state.preset,
+          customStart: state.customStart ? toIsoWithOffset(state.customStart) : "",
+          customEnd: state.customEnd ? toIsoWithOffset(state.customEnd) : "",
+          tz: String(effectiveTzOffsetHours()),
+          currency: state.currency,
+          fxRate: Number(state.fxRate) || 7.20
+        });
+      }
+
       function renderSourceBadge(label, color) {
         const c = color || "#64748b";
         return `<span class="src-badge" style="background:${escHtml(c)}22;color:${escHtml(c)};border:1px solid ${escHtml(c)}55;">${escHtml(label || "")}</span>`;
@@ -1532,6 +1544,7 @@
             state.preset = btn.dataset.preset;
             localStorage.setItem("atm2_preset", state.preset);
             syncControlsFromState();
+            notifyNativePrefs();
             if (state.preset !== "custom" || state.customStart || state.customEnd) fetchStats(false);
           });
         });
@@ -1542,7 +1555,9 @@
           localStorage.setItem("atm2_custom_start", state.customStart);
           localStorage.setItem("atm2_custom_end", state.customEnd);
           state.preset = "custom";
+          localStorage.setItem("atm2_preset", "custom");
           syncControlsFromState();
+          notifyNativePrefs();
           fetchStats(true);
         });
 
@@ -1551,6 +1566,7 @@
             state.currency = btn.dataset.curr;
             localStorage.setItem("atm2_currency", state.currency);
             syncControlsFromState();
+            notifyNativePrefs();
             renderAll(false);
           });
         });
@@ -1562,6 +1578,7 @@
             localStorage.setItem("atm2_fx", String(val));
             localStorage.setItem("atm2_fx_manual", "1");
             $("fxRate").value = formatFxInput(val);
+            notifyNativePrefs();
             renderAll(false);
           } else {
             $("fxRate").value = formatFxInput(state.fxRate);
@@ -1591,6 +1608,7 @@
               localStorage.removeItem("atm2_fx_manual");
               $("fxRate").value = formatFxInput(rate);
               applyFxMetadata(j);
+              notifyNativePrefs();
               renderAll(false);
               showToast(`汇率已更新: 1 USD = ${formatFxInput(rate)} CNY (${fxSourceLabel(j.source)})`);
             }
@@ -1605,6 +1623,7 @@
         $("tzSelect").addEventListener("change", (e) => {
           state.tz = e.target.value;
           localStorage.setItem("atm2_tz", state.tz);
+          notifyNativePrefs();
           fetchStats(false);
         });
 
@@ -1726,6 +1745,7 @@
               localStorage.setItem("atm2_fx", String(rate));
               if (forceOverrideManual) localStorage.removeItem("atm2_fx_manual");
               $("fxRate").value = formatFxInput(rate);
+              notifyNativePrefs();
               if (state.data) renderAll(false);
             }
             applyFxMetadata(j);
@@ -1736,9 +1756,18 @@
       }
 
       window.__atmSyncFx = () => loadCachedFx(true);
+      window.__atmApplyPrefsFromNative = (opts) => {
+        if (opts && opts.preset && VALID_PRESETS.has(opts.preset)) {
+          state.preset = opts.preset;
+          localStorage.setItem("atm2_preset", state.preset);
+          syncControlsFromState();
+          if (state.preset !== "custom" || state.customStart || state.customEnd) fetchStats(false);
+        }
+      };
 
       syncControlsFromState();
       bindEvents();
+      notifyNativePrefs();
       loadCachedFx(false);
       fetchStats(false);
       setupPolling();
