@@ -327,6 +327,12 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
                 let cache_write = first_varint(&u4, 4);
                 let cache_read = first_varint(&u4, 5);
                 let think = first_varint(&u4, 9);
+                let stream_sec = first_bytes(&m1, 12)
+                    .map(|sb| {
+                        let sm = parse_proto_dict(sb);
+                        first_varint(&sm, 1) as f64 + first_varint(&sm, 2) as f64 / 1e9
+                    })
+                    .unwrap_or(0.0);
 
                 let mname = normalize_model_name(&mn, me, &mid);
                 if me > 0 && !mname.starts_with("Unknown") {
@@ -349,6 +355,7 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
                     output_tokens: out,
                     thinking_tokens: think,
                     img_count: 0,
+                    stream_sec,
                 });
             }
         }
@@ -386,6 +393,7 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
             output_tokens: out,
             thinking_tokens: think,
             img_count: 0,
+            stream_sec: 0.0,
         });
     }
 
@@ -403,6 +411,7 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
             output_tokens: 0,
             thinking_tokens: 0,
             img_count: 1,
+            stream_sec: 0.0,
         });
     }
 
@@ -490,9 +499,13 @@ mod tests {
         u4.extend(pb_varint(4, 250));
         u4.extend(pb_varint(5, 3000));
         u4.extend(pb_bytes(7, b"bot_packed"));
+        let mut stream_dur = Vec::new();
+        stream_dur.extend(pb_varint(1, 2));
+        stream_dur.extend(pb_varint(2, 500_000_000));
         let mut m1 = Vec::new();
         m1.extend(pb_varint(3, 1999));
         m1.extend(pb_bytes(4, &u4));
+        m1.extend(pb_bytes(12, &stream_dur));
         m1.extend(pb_bytes(21, b"Gemini 5 Future (High)"));
         let mut packed = enc_varint(3);
         packed.extend(enc_varint(5));
@@ -515,6 +528,7 @@ mod tests {
         assert_eq!(gen_rec.cache_read_tokens, 3000);
         assert_eq!(gen_rec.output_tokens, 150);
         assert_eq!(gen_rec.model, "Gemini 5 Future (High)");
+        assert!((gen_rec.stream_sec - 2.5).abs() < 1e-6);
 
         let step_rec = parsed
             .records

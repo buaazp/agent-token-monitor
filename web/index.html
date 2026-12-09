@@ -6,6 +6,7 @@
   <title>Agent Token &amp; API 价值实时监控</title>
   <style>
     :root {
+      color-scheme: dark;
       --bg-0: #070b14;
       --bg-1: #0c1220;
       --bg-card: rgba(15, 23, 42, 0.88);
@@ -154,6 +155,8 @@
     .source-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
     .btn-pill, .btn-action, .ctrl-select, .ctrl-input {
+      appearance: none;
+      -webkit-appearance: none;
       background: rgba(15, 23, 42, 0.9);
       color: var(--text-1);
       border: 1px solid var(--border);
@@ -168,6 +171,21 @@
     .btn-pill:hover, .btn-action:hover, .ctrl-select:hover {
       border-color: rgba(148, 163, 184, 0.35);
       color: var(--text-0);
+    }
+    .ctrl-select {
+      background-color: rgba(15, 23, 42, 0.9);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 9px center;
+      padding: 5px 26px 5px 10px;
+      color: var(--text-0);
+    }
+    .ctrl-select:focus, .ctrl-input:focus {
+      border-color: var(--accent);
+    }
+    .ctrl-select option {
+      background: #0f172a;
+      color: #f8fafc;
     }
     .btn-pill.active {
       background: var(--accent-soft);
@@ -184,7 +202,65 @@
     .btn-action:disabled { opacity: 0.55; cursor: wait; }
 
     .ctrl-input { cursor: text; }
-    .ctrl-input.fx { width: 68px; text-align: center; font-family: var(--mono); }
+    .fx-group {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      transition: border-color 0.15s ease;
+    }
+    .fx-group:hover { border-color: rgba(148, 163, 184, 0.35); }
+    .fx-group:focus-within { border-color: var(--accent); }
+    .ctrl-input.fx {
+      width: 62px;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      padding: 5px 4px 5px 8px;
+      text-align: center;
+      font-family: var(--mono);
+      color: var(--text-0);
+      -moz-appearance: textfield;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .ctrl-input.fx::-webkit-inner-spin-button,
+    .ctrl-input.fx::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    .fx-refresh-btn {
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: none;
+      border-left: 1px solid var(--border);
+      color: var(--text-2);
+      padding: 5px 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 0.15s ease, background 0.15s ease;
+      outline: none;
+    }
+    .fx-refresh-btn:hover {
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+    }
+    .fx-refresh-btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+    .fx-refresh-btn.spinning .fx-refresh-icon {
+      animation: fxSpin 0.8s linear infinite;
+    }
+    @keyframes fxSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
 
     .seg-group {
       display: inline-flex;
@@ -531,7 +607,14 @@
             <button type="button" class="seg-btn active" data-curr="USD">$ USD</button>
             <button type="button" class="seg-btn" data-curr="CNY">¥ CNY</button>
           </div>
-          <input id="fxRate" class="ctrl-input fx" type="number" step="0.01" min="1" max="20" value="7.25" title="USD→CNY 汇率" />
+          <div class="fx-group" id="fxGroup" title="USD→CNY 汇率（可直接输入或点击刷新）">
+            <input id="fxRate" class="ctrl-input fx" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="7.20" aria-label="USD→CNY 汇率" />
+            <button type="button" id="btnRefreshFx" class="fx-refresh-btn" title="刷新 USD→CNY 实时汇率 (Frankfurter ECB / ExchangeRate-API)">
+              <svg class="fx-refresh-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67M13.5 2.5v2.8h-2.8"/>
+              </svg>
+            </button>
+          </div>
           <select id="tzSelect" class="ctrl-select" title="统计时区">
             <option value="local">本机时区</option>
             <option value="8">UTC+8 北京</option>
@@ -633,6 +716,7 @@
         <div class="kpi-value" id="kpiBurnRate" style="color:var(--amber);">-</div>
         <div class="kpi-sub">
           <span>吞吐 <b id="kpiBurnTok">-</b></span>
+          <span>TPS <b id="kpiTps">-</b></span>
           <span>5m会话 <b id="kpiActive5m">-</b></span>
           <span>子代理 <b id="kpiSubagents">-</b></span>
         </div>
@@ -836,7 +920,7 @@
         customStart: localStorage.getItem("atm2_custom_start") || "",
         customEnd: localStorage.getItem("atm2_custom_end") || "",
         currency: localStorage.getItem("atm2_currency") || "USD",
-        fxRate: parseFloat(localStorage.getItem("atm2_fx") || "7.25") || 7.25,
+        fxRate: parseFloat(localStorage.getItem("atm2_fx") || "7.20") || 7.20,
         tz: ["local", "8", "0", "-8"].includes(savedTz) ? savedTz : "local",
         refreshMs: parseInt(localStorage.getItem("atm2_refresh") || "5000", 10),
         donutDim: "model",
@@ -896,6 +980,33 @@
         return sym + val.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
       }
       function fmtMoney2(usd) { return fmtMoney(usd, 2); }
+
+      function formatFxInput(val) {
+        const num = Number(val);
+        if (!Number.isFinite(num) || num <= 0) return "7.20";
+        const s = num.toFixed(4).replace(/0+$/, "");
+        const parts = s.split(".");
+        if (parts.length === 1) return parts[0] + ".00";
+        if (parts[1].length < 2) return num.toFixed(2);
+        return s;
+      }
+
+      function fxSourceLabel(src) {
+        if (src === "frankfurter") return "Frankfurter (ECB)";
+        if (src === "er-api") return "ExchangeRate-API";
+        return "内置参考汇率";
+      }
+
+      function applyFxMetadata(status) {
+        if (!status || typeof status !== "object") return;
+        const srcName = fxSourceLabel(status.source);
+        const datePart = status.date ? ` (${status.date})` : "";
+        const tip = `USD→CNY 汇率 · 来源: ${srcName}${datePart}`;
+        const grp = $("fxGroup");
+        const btn = $("btnRefreshFx");
+        if (grp) grp.title = `${tip}（可直接输入或点击右侧刷新）`;
+        if (btn) btn.title = `刷新实时汇率 · 当前: ${srcName}${datePart}`;
+      }
 
       function effectiveTzOffsetHours() {
         if (state.tz === "local") return -new Date().getTimezoneOffset() / 60;
@@ -1055,6 +1166,7 @@
         $("kpiAgentsTag").textContent = `${fmtInt(s.active_agents_count)} 类工具`;
         $("kpiBurnRate").textContent = `${fmtMoney2(s.burn_usd_per_hr)}/h`;
         $("kpiBurnTok").textContent = `${fmtCompactTok(s.burn_tok_per_min)}/m`;
+        $("kpiTps").textContent = s.avg_tps != null ? `${Number(s.avg_tps).toFixed(1)}` : "—";
         $("kpiActive5m").textContent = `${fmtInt(m.active_convs_5m)}`;
         $("kpiSubagents").textContent = `${fmtInt(s.subagents_count)}`;
 
@@ -1400,7 +1512,7 @@
       }
 
       function syncControlsFromState() {
-        $("fxRate").value = String(state.fxRate);
+        $("fxRate").value = formatFxInput(state.fxRate);
         $("tzSelect").value = state.tz;
         $("refreshInterval").value = String(state.refreshMs);
         if (state.customStart) $("customStart").value = state.customStart;
@@ -1443,12 +1555,50 @@
           });
         });
 
-        $("fxRate").addEventListener("change", (e) => {
-          const val = parseFloat(e.target.value);
-          if (Number.isFinite(val) && val > 0) {
+        const commitFxInput = () => {
+          const val = parseFloat(String($("fxRate").value || "").trim());
+          if (Number.isFinite(val) && val > 0 && val < 1000000) {
             state.fxRate = val;
             localStorage.setItem("atm2_fx", String(val));
+            localStorage.setItem("atm2_fx_manual", "1");
+            $("fxRate").value = formatFxInput(val);
             renderAll(false);
+          } else {
+            $("fxRate").value = formatFxInput(state.fxRate);
+          }
+        };
+
+        $("fxRate").addEventListener("change", commitFxInput);
+        $("fxRate").addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.target.blur();
+          }
+        });
+
+        $("btnRefreshFx").addEventListener("click", async () => {
+          const btn = $("btnRefreshFx");
+          btn.disabled = true;
+          btn.classList.add("spinning");
+          try {
+            const res = await fetch("/api/fx/refresh", { method: "POST" });
+            const j = await res.json();
+            if (!res.ok || !j.ok) throw new Error(j.error || `HTTP ${res.status}`);
+            const rate = Number(j.rate);
+            if (Number.isFinite(rate) && rate > 0) {
+              state.fxRate = rate;
+              localStorage.setItem("atm2_fx", String(rate));
+              localStorage.removeItem("atm2_fx_manual");
+              $("fxRate").value = formatFxInput(rate);
+              applyFxMetadata(j);
+              renderAll(false);
+              showToast(`汇率已更新: 1 USD = ${formatFxInput(rate)} CNY (${fxSourceLabel(j.source)})`);
+            }
+          } catch (err) {
+            showToast(`汇率刷新失败: ${err.message}`);
+          } finally {
+            btn.disabled = false;
+            btn.classList.remove("spinning");
           }
         });
 
@@ -1563,8 +1713,33 @@
         });
       }
 
+      async function loadCachedFx(forceOverrideManual) {
+        try {
+          const res = await fetch(`/api/fx?_=${Date.now()}`, { cache: "no-store" });
+          if (!res.ok) return;
+          const j = await res.json();
+          const rate = Number(j.rate);
+          if (Number.isFinite(rate) && rate > 0) {
+            const isManual = localStorage.getItem("atm2_fx_manual") === "1";
+            if (forceOverrideManual || (j.source !== "builtin" && !isManual)) {
+              state.fxRate = rate;
+              localStorage.setItem("atm2_fx", String(rate));
+              if (forceOverrideManual) localStorage.removeItem("atm2_fx_manual");
+              $("fxRate").value = formatFxInput(rate);
+              if (state.data) renderAll(false);
+            }
+            applyFxMetadata(j);
+          }
+        } catch (err) {
+          console.warn("FX cache fetch error:", err);
+        }
+      }
+
+      window.__atmSyncFx = () => loadCachedFx(true);
+
       syncControlsFromState();
       bindEvents();
+      loadCachedFx(false);
       fetchStats(false);
       setupPolling();
     })();

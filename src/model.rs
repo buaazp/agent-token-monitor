@@ -54,6 +54,8 @@ pub struct UsageRecord {
     pub thinking_tokens: u64,
     #[serde(default)]
     pub img_count: u32,
+    #[serde(default)]
+    pub stream_sec: f64,
 }
 
 impl UsageRecord {
@@ -162,6 +164,8 @@ pub struct SummaryPayload {
     pub saved_by_cache: f64,
     pub burn_tok_per_min: u64,
     pub burn_usd_per_hr: f64,
+    pub avg_tps: Option<f64>,
+    pub latest_tps: Option<f64>,
     pub root_windows_count: usize,
     pub subagents_count: usize,
     pub active_agents_count: usize,

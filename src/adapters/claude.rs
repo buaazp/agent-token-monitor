@@ -174,6 +174,7 @@ pub fn parse(path: &Path, source: &str, project_hint: &str) -> ParsedFile {
                 output_tokens: out,
                 thinking_tokens: think,
                 img_count: 0,
+                stream_sec: 0.0,
             },
         );
     }

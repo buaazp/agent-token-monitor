@@ -1,6 +1,7 @@
 use crate::adapters::antigravity::{extract_transcript_title_only, parse_transcript};
 use crate::adapters::{discover_all, parse_file, stat_identity, stat_wal, DiscoveryConfig};
 use crate::cache::ScanCache;
+use crate::fx::{FxStatus, FxStore};
 use crate::model::{
     FileDescriptor, MetaPayload, ModelRow, ParsedFile, PricingSyncResult, RecentCallRow,
     SessionMeta, SourceSummary, StatsPayload, SummaryPayload, ToolRow, TrendBucket, UsageRecord,
@@ -32,6 +33,7 @@ pub struct TelemetryEngine {
     cfg: DiscoveryConfig,
     cache: Mutex<ScanCache>,
     pricing: RwLock<PricingCatalog>,
+    fx: RwLock<FxStore>,
     summary_cache: Mutex<HashMap<PathBuf, ((i64, u64, i64, u64), HashMap<String, SessionMeta>)>>,
     title_cache: Mutex<HashMap<PathBuf, ((i64, u64), String)>>,
     latest: RwLock<SnapshotData>,
@@ -43,16 +45,19 @@ impl TelemetryEngine {
         cache_db_path: Option<&Path>,
         pricing_override_path: PathBuf,
         openrouter_cache_path: PathBuf,
+        fx_cache_path: PathBuf,
     ) -> Result<Self> {
         let cache = match cache_db_path {
             Some(p) => ScanCache::open(p)?,
             None => ScanCache::open_in_memory()?,
         };
         let pricing = PricingCatalog::load(pricing_override_path, openrouter_cache_path);
+        let fx = FxStore::load(fx_cache_path);
         Ok(Self {
             cfg,
             cache: Mutex::new(cache),
             pricing: RwLock::new(pricing),
+            fx: RwLock::new(fx),
             summary_cache: Mutex::new(HashMap::new()),
             title_cache: Mutex::new(HashMap::new()),
             latest: RwLock::new(SnapshotData::default()),
@@ -251,6 +256,20 @@ impl TelemetryEngine {
         p.apply_openrouter_json(json)
     }
 
+    pub fn fx_status(&self) -> FxStatus {
+        self.fx.read().unwrap().status()
+    }
+
+    pub fn apply_fx_rate(&self, source: String, rate: f64, date: String) -> Result<FxStatus> {
+        let mut fx = self.fx.write().unwrap();
+        fx.apply_live(source, rate, date)
+    }
+
+    pub fn record_fx_error(&self, err: &str) -> FxStatus {
+        let mut fx = self.fx.write().unwrap();
+        fx.record_error(err)
+    }
+
     pub fn compute_payload(
         &self,
         preset: &str,
@@ -384,6 +403,9 @@ impl TelemetryEngine {
         let mut tot_c_cw = 0.0f64;
         let mut tot_c_out = 0.0f64;
         let mut tot_nc = 0.0f64;
+        let mut stream_out_tok = 0u64;
+        let mut stream_sec_sum = 0.0f64;
+        let mut latest_stream: Option<(i64, f64)> = None;
 
         struct ModelAcc<'a> {
             name: &'a str,
@@ -538,6 +560,17 @@ impl TelemetryEngine {
             tot_c_cw += c_cw;
             tot_c_out += c_out;
             tot_nc += nc_tot;
+
+            if r.stream_sec >= 0.5 && r.output_tokens > 0 {
+                let tps = r.output_tokens as f64 / r.stream_sec;
+                if tps <= 1000.0 {
+                    stream_out_tok += r.output_tokens;
+                    stream_sec_sum += r.stream_sec;
+                    if latest_stream.map_or(true, |(prev_ts, _)| r.ts >= prev_ts) {
+                        latest_stream = Some((r.ts, tps));
+                    }
+                }
+            }
 
             let macc = by_model.entry(&r.model).or_insert_with(|| ModelAcc {
                 name: &r.model,
@@ -849,6 +882,12 @@ impl TelemetryEngine {
                 saved_by_cache: round2(tot_nc - cost_llm),
                 burn_tok_per_min: recent_15m_tokens / 15,
                 burn_usd_per_hr: round2(recent_15m_cost * 4.0),
+                avg_tps: if stream_sec_sum > 0.0 {
+                    Some(round1(stream_out_tok as f64 / stream_sec_sum))
+                } else {
+                    None
+                },
+                latest_tps: latest_stream.map(|(_, tps)| round1(tps)),
                 root_windows_count,
                 subagents_count: subagent_sessions.len(),
                 active_agents_count: tools.len(),
@@ -1305,6 +1344,7 @@ mod tests {
             Some(&cache_db),
             tmp.path().join("pricing.json"),
             tmp.path().join("or.json"),
+            tmp.path().join("fx.json"),
         )
         .unwrap();
 
@@ -1328,5 +1368,89 @@ mod tests {
         let csv_str = String::from_utf8(build_csv(&payload)).unwrap();
         assert!(csv_str.contains("Codex"));
         assert!(csv_str.contains("Claude Code"));
+    }
+
+    #[test]
+    fn tps_metrics_aggregate_and_filter_outliers() {
+        let tmp = TempDir::new().unwrap();
+        let engine = TelemetryEngine::new(
+            DiscoveryConfig::empty(),
+            None,
+            tmp.path().join("pricing.json"),
+            tmp.path().join("or.json"),
+            tmp.path().join("fx.json"),
+        )
+        .unwrap();
+
+        let now = Utc::now().timestamp();
+        {
+            let mut snap = engine.latest.write().unwrap();
+            snap.records = vec![
+                UsageRecord {
+                    ts: now - 120,
+                    source: "antigravity".into(),
+                    session_id: "s1".into(),
+                    dedup_key: "k1".into(),
+                    model: "Gemini 3 Pro".into(),
+                    model_id: "gemini-3-pro".into(),
+                    input_tokens: 100,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    output_tokens: 100,
+                    thinking_tokens: 0,
+                    img_count: 0,
+                    stream_sec: 2.0, // 50 TPS
+                },
+                UsageRecord {
+                    ts: now - 30,
+                    source: "antigravity".into(),
+                    session_id: "s1".into(),
+                    dedup_key: "k2".into(),
+                    model: "Gemini 3 Pro".into(),
+                    model_id: "gemini-3-pro".into(),
+                    input_tokens: 100,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    output_tokens: 200,
+                    thinking_tokens: 0,
+                    img_count: 0,
+                    stream_sec: 2.0, // 100 TPS; avg = 300 / 4 = 75.0 TPS
+                },
+                UsageRecord {
+                    ts: now - 10,
+                    source: "antigravity".into(),
+                    session_id: "s1".into(),
+                    dedup_key: "k_short".into(),
+                    model: "Gemini 3 Pro".into(),
+                    model_id: "gemini-3-pro".into(),
+                    input_tokens: 50,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    output_tokens: 300,
+                    thinking_tokens: 0,
+                    img_count: 0,
+                    stream_sec: 0.2, // filtered out (< 0.5s)
+                },
+                UsageRecord {
+                    ts: now - 5,
+                    source: "antigravity".into(),
+                    session_id: "s1".into(),
+                    dedup_key: "k_outlier".into(),
+                    model: "Gemini 3 Pro".into(),
+                    model_id: "gemini-3-pro".into(),
+                    input_tokens: 50,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    output_tokens: 5000,
+                    thinking_tokens: 0,
+                    img_count: 0,
+                    stream_sec: 1.0, // filtered out (> 1000 TPS)
+                },
+            ];
+        }
+
+        let payload = engine.compute_payload("last_24h", "all", None, None, Some(8.0), false);
+        assert_eq!(payload.summary.avg_tps, Some(75.0));
+        assert_eq!(payload.summary.latest_tps, Some(100.0));
     }
 }

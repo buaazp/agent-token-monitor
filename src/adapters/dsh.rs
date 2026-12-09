@@ -162,6 +162,27 @@ pub fn parse(path: &Path, source: &str) -> ParsedFile {
             continue;
         }
 
+        let stream_sec = data
+            .get("stream")
+            .and_then(|v| v.as_array())
+            .and_then(|chunks| {
+                let mut first_ms: Option<f64> = None;
+                let mut last_ms: Option<f64> = None;
+                for c in chunks {
+                    if let Some(t) = c.get("time").and_then(|v| v.as_f64()) {
+                        if first_ms.is_none() {
+                            first_ms = Some(t);
+                        }
+                        last_ms = Some(t);
+                    }
+                }
+                match (first_ms, last_ms) {
+                    (Some(a), Some(b)) if b > a => Some((b - a) / 1000.0),
+                    _ => None,
+                }
+            })
+            .unwrap_or(0.0);
+
         parsed.records.push(UsageRecord {
             ts,
             source: source.to_string(),
@@ -175,6 +196,7 @@ pub fn parse(path: &Path, source: &str) -> ParsedFile {
             output_tokens: out,
             thinking_tokens: think,
             img_count: 0,
+            stream_sec,
         });
     }
 

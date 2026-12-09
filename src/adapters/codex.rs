@@ -216,6 +216,7 @@ pub fn parse(path: &Path, source: &str) -> ParsedFile {
                     output_tokens: u.output,
                     thinking_tokens: u.reasoning,
                     img_count: 0,
+                    stream_sec: 0.0,
                 });
             }
             "event_msg" => {
@@ -291,6 +292,7 @@ pub fn parse(path: &Path, source: &str) -> ParsedFile {
                         output_tokens: delta.output,
                         thinking_tokens: delta.reasoning,
                         img_count: 0,
+                        stream_sec: 0.0,
                     });
                 }
             }

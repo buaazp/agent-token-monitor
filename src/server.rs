@@ -20,6 +20,7 @@ pub struct StatsQuery {
     pub start: Option<String>,
     pub end: Option<String>,
     pub tz: Option<String>,
+    pub refresh: Option<bool>,
 }
 
 fn default_preset() -> String {
@@ -47,6 +48,8 @@ pub fn build_router(engine: Arc<TelemetryEngine>) -> Router {
         .route("/api/sources", get(get_sources))
         .route("/api/export.csv", get(get_export_csv))
         .route("/api/pricing/sync", post(post_pricing_sync))
+        .route("/api/fx", get(get_fx))
+        .route("/api/fx/refresh", post(post_fx_refresh))
         .with_state(engine)
 }
 
@@ -78,6 +81,7 @@ async fn get_stats(
     Query(q): Query<StatsQuery>,
 ) -> impl IntoResponse {
     let tz = parse_tz(q.tz.as_deref());
+    let should_refresh = q.refresh.unwrap_or(true);
     let eng = Arc::clone(&engine);
     let payload = tokio::task::spawn_blocking(move || {
         eng.compute_payload(
@@ -86,7 +90,7 @@ async fn get_stats(
             q.start.as_deref(),
             q.end.as_deref(),
             tz,
-            true,
+            should_refresh,
         )
     })
     .await
@@ -176,6 +180,65 @@ async fn post_pricing_sync(State(engine): State<Arc<TelemetryEngine>>) -> impl I
     }
 }
 
+async fn get_fx(State(engine): State<Arc<TelemetryEngine>>) -> impl IntoResponse {
+    let status = engine.fx_status();
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        ],
+        Json(status),
+    )
+}
+
+async fn post_fx_refresh(State(engine): State<Arc<TelemetryEngine>>) -> impl IntoResponse {
+    match crate::fx::fetch_live_usd_cny().await {
+        Ok((source, rate, date)) => match engine.apply_fx_rate(source, rate, date) {
+            Ok(res) => (
+                StatusCode::OK,
+                [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+                Json(serde_json::to_value(res).unwrap()),
+            ),
+            Err(e) => {
+                let err_msg = e.to_string();
+                let st = engine.record_fx_error(&err_msg);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "updated": false,
+                        "error": err_msg,
+                        "source": st.source,
+                        "rate": st.rate,
+                        "date": st.date,
+                        "fetched_at": st.fetched_at,
+                        "last_error": st.last_error,
+                    })),
+                )
+            }
+        },
+        Err(e) => {
+            let err_msg = e.to_string();
+            let st = engine.record_fx_error(&err_msg);
+            (
+                StatusCode::BAD_GATEWAY,
+                [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+                Json(serde_json::json!({
+                    "ok": false,
+                    "updated": false,
+                    "error": err_msg,
+                    "source": st.source,
+                    "rate": st.rate,
+                    "date": st.date,
+                    "fetched_at": st.fetched_at,
+                    "last_error": st.last_error,
+                })),
+            )
+        }
+    }
+}
+
 pub async fn run_server(engine: Arc<TelemetryEngine>, host: &str, port: u16) -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -213,6 +276,7 @@ mod tests {
                 None,
                 tmp.path().join("pricing.json"),
                 tmp.path().join("or.json"),
+                tmp.path().join("fx.json"),
             )
             .unwrap(),
         );
@@ -249,6 +313,15 @@ mod tests {
             .unwrap();
         assert_eq!(csv.status(), 200);
         assert!(csv.text().await.unwrap().contains("统计区间"));
+
+        let fx = client
+            .get(format!("http://{addr}/api/fx"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(fx.status(), 200);
+        let fx_json: serde_json::Value = fx.json().await.unwrap();
+        assert!(fx_json["rate"].as_f64().unwrap_or(0.0) > 0.0);
 
         handle.abort();
     }

@@ -1,6 +1,7 @@
 mod adapters;
 mod cache;
 mod engine;
+mod fx;
 mod model;
 mod pricing;
 mod protobuf;
@@ -42,9 +43,11 @@ enum Commands {
     Scan,
     /// Fetch latest public model prices from OpenRouter into local cache
     PricingSync,
+    /// Fetch latest USD->CNY exchange rate into local cache
+    FxSync,
 }
 
-fn default_paths() -> (PathBuf, PathBuf, PathBuf) {
+fn default_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let home = home_dir();
     let cache_dir = std::env::var("XDG_CACHE_HOME")
         .ok()
@@ -63,18 +66,20 @@ fn default_paths() -> (PathBuf, PathBuf, PathBuf) {
         cache_dir.join("scan_cache.db"),
         cfg_dir.join("pricing.json"),
         cache_dir.join("openrouter_pricing.json"),
+        cache_dir.join("fx_rates.json"),
     )
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let (cache_db, pricing_override, or_cache) = default_paths();
+    let (cache_db, pricing_override, or_cache, fx_cache) = default_paths();
     let engine = Arc::new(TelemetryEngine::new(
         DiscoveryConfig::default_for_home(),
         Some(&cache_db),
         pricing_override,
         or_cache,
+        fx_cache,
     )?);
 
     match cli.command.unwrap_or(Commands::Serve {
@@ -158,6 +163,14 @@ async fn main() -> Result<()> {
             println!(
                 "Synced {} OpenRouter model rates at {}",
                 res.models_synced, res.updated_at
+            );
+        }
+        Commands::FxSync => {
+            let (source, rate, date) = fx::fetch_live_usd_cny().await?;
+            let res = engine.apply_fx_rate(source, rate, date)?;
+            println!(
+                "Synced USD->CNY rate {:.4} from {} (date={}, at={})",
+                res.rate, res.source, res.date, res.fetched_at
             );
         }
     }

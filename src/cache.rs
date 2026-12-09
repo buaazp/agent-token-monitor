@@ -4,7 +4,7 @@ use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub const PARSER_VERSION: i64 = 2;
+pub const PARSER_VERSION: i64 = 3;
 
 #[derive(Debug, Clone)]
 struct CachedEntry {
@@ -231,6 +231,7 @@ mod tests {
             output_tokens: 20,
             thinking_tokens: 0,
             img_count: 0,
+            stream_sec: 0.0,
         });
 
         cache.upsert_batch(&[(desc.clone(), pf)]).unwrap();

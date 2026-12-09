@@ -202,6 +202,7 @@ pub fn parse_transcript(path: &Path, cid: &str, source: &str) -> ParsedFile {
                             output_tokens: 0,
                             thinking_tokens: 0,
                             img_count: 1,
+                            stream_sec: 0.0,
                         });
                     }
                 }
@@ -303,6 +304,7 @@ pub fn parse_transcript(path: &Path, cid: &str, source: &str) -> ParsedFile {
             output_tokens: out,
             thinking_tokens: think,
             img_count: 0,
+            stream_sec: 0.0,
         });
     }
 

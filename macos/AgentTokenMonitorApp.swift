@@ -8,6 +8,38 @@ private let kServerBaseURL = "http://\(kServerHost):\(kServerPort)"
 private let kLaunchAgentLabel = "com.agent.tokenmonitor"
 private let kPrefCompactMenuBar = "CompactMenuBarIconOnly"
 private let kPrefAlwaysOnTop = "AlwaysOnTop"
+private let kPrefStatusBarWindow = "StatusBarWindow"
+private let kPrefShowTokens = "StatusBarShowTokens"
+private let kPrefShowCost = "StatusBarShowCost"
+private let kPrefShowTps = "StatusBarShowTps"
+
+private enum StatusBarWindow: String, CaseIterable {
+    case h24 = "24h"
+    case d1 = "1D"
+    case d7 = "7D"
+
+    var preset: String {
+        switch self {
+        case .h24: return "last_24h"
+        case .d1: return "today"
+        case .d7: return "last_7d"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .h24: return "24h · 近 24 小时"
+        case .d1: return "1D · 今日"
+        case .d7: return "7D · 近 7 天"
+        }
+    }
+}
+
+private struct WindowMetrics {
+    var tokens: Double
+    var cost: Double
+    var tps: Double?
+}
 
 @main
 final class AgentTokenMonitorMain {
@@ -28,14 +60,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var menuUpdateTimer: Timer?
 
     private var infoTodayItem: NSMenuItem!
+    private var info24hItem: NSMenuItem!
     private var infoPeriodItem: NSMenuItem!
     private var infoToolsItem: NSMenuItem!
     private var infoRateItem: NSMenuItem!
+    private var statusWindowItems: [StatusBarWindow: NSMenuItem] = [:]
+    private var statusMetricItems: [String: NSMenuItem] = [:]
     private var alwaysOnTopItem: NSMenuItem!
     private var compactBarItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem!
 
-    private var lastBarText: String = "$0.00"
+    private var windowCache: [StatusBarWindow: WindowMetrics] = [:]
     private var loadRetryCount: Int = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -171,17 +206,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
+    private func prefBool(_ key: String, defaultValue: Bool) -> Bool {
+        if UserDefaults.standard.object(forKey: key) == nil {
+            return defaultValue
+        }
+        return UserDefaults.standard.bool(forKey: key)
+    }
+
+    private func activeStatusWindow() -> StatusBarWindow {
+        let raw = UserDefaults.standard.string(forKey: kPrefStatusBarWindow) ?? StatusBarWindow.d1.rawValue
+        return StatusBarWindow(rawValue: raw) ?? .d1
+    }
+
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         updateStatusBarTitle()
 
         let menu = NSMenu()
 
-        infoTodayItem = NSMenuItem(title: "今日: 读取中...", action: nil, keyEquivalent: "")
+        infoTodayItem = NSMenuItem(title: "今日 (1D): 读取中...", action: nil, keyEquivalent: "")
         infoTodayItem.isEnabled = false
         menu.addItem(infoTodayItem)
 
-        infoPeriodItem = NSMenuItem(title: "近 7 天: 读取中...", action: nil, keyEquivalent: "")
+        info24hItem = NSMenuItem(title: "近 24h: 读取中...", action: nil, keyEquivalent: "")
+        info24hItem.isEnabled = false
+        menu.addItem(info24hItem)
+
+        infoPeriodItem = NSMenuItem(title: "近 7 天 (7D): 读取中...", action: nil, keyEquivalent: "")
         infoPeriodItem.isEnabled = false
         menu.addItem(infoPeriodItem)
 
@@ -197,6 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         menu.addItem(withTitle: "打开实时监控面板", action: #selector(onOpenDashboard), keyEquivalent: "o")
         menu.addItem(withTitle: "在浏览器中打开 (127.0.0.1:\(kServerPort))", action: #selector(onOpenInBrowser), keyEquivalent: "")
         menu.addItem(withTitle: "从 OpenRouter 同步模型单价", action: #selector(onSyncPricing), keyEquivalent: "")
+        menu.addItem(withTitle: "刷新 USD→CNY 汇率", action: #selector(onRefreshFx), keyEquivalent: "")
 
         alwaysOnTopItem = NSMenuItem(title: "窗口置顶", action: #selector(onToggleAlwaysOnTop), keyEquivalent: "")
         alwaysOnTopItem.state = UserDefaults.standard.bool(forKey: kPrefAlwaysOnTop) ? .on : .off
@@ -204,6 +257,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         menu.addItem(withTitle: "保存桌面快照 (.png)", action: #selector(onSaveSnapshotMenu), keyEquivalent: "")
         menu.addItem(.separator())
+
+        let currentWin = activeStatusWindow()
+        let winParentItem = NSMenuItem(title: "状态栏时间窗口", action: nil, keyEquivalent: "")
+        let winSubmenu = NSMenu(title: "状态栏时间窗口")
+        statusWindowItems.removeAll()
+        for win in StatusBarWindow.allCases {
+            let item = NSMenuItem(title: win.menuTitle, action: #selector(onSelectStatusWindow(_:)), keyEquivalent: "")
+            item.representedObject = win.rawValue
+            item.state = (win == currentWin) ? .on : .off
+            winSubmenu.addItem(item)
+            statusWindowItems[win] = item
+        }
+        winParentItem.submenu = winSubmenu
+        menu.addItem(winParentItem)
+
+        let metricsParentItem = NSMenuItem(title: "状态栏显示指标", action: nil, keyEquivalent: "")
+        let metricsSubmenu = NSMenu(title: "状态栏显示指标")
+        statusMetricItems.removeAll()
+        let metricSpecs: [(String, String, String)] = [
+            ("tokens", "Token 用量", kPrefShowTokens),
+            ("cost", "金额 (USD)", kPrefShowCost),
+            ("tps", "TPS (输出速度)", kPrefShowTps),
+        ]
+        for (id, title, prefKey) in metricSpecs {
+            let item = NSMenuItem(title: title, action: #selector(onToggleStatusMetric(_:)), keyEquivalent: "")
+            item.representedObject = id
+            item.state = prefBool(prefKey, defaultValue: true) ? .on : .off
+            metricsSubmenu.addItem(item)
+            statusMetricItems[id] = item
+        }
+        metricsParentItem.submenu = metricsSubmenu
+        menu.addItem(metricsParentItem)
 
         compactBarItem = NSMenuItem(title: "极简菜单栏图标 (仅 ⚡)", action: #selector(onToggleCompactBar), keyEquivalent: "")
         compactBarItem.state = UserDefaults.standard.bool(forKey: kPrefCompactMenuBar) ? .on : .off
@@ -221,7 +306,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func updateStatusBarTitle() {
         let compact = UserDefaults.standard.bool(forKey: kPrefCompactMenuBar)
-        statusItem.button?.title = compact ? "⚡" : "⚡ \(lastBarText)"
+        if compact {
+            statusItem.button?.title = "⚡"
+            return
+        }
+
+        let active = activeStatusWindow()
+        guard let metrics = windowCache[active] else {
+            statusItem.button?.title = "⚡ \(active.rawValue) ..."
+            return
+        }
+
+        let showTokens = prefBool(kPrefShowTokens, defaultValue: true)
+        let showCost = prefBool(kPrefShowCost, defaultValue: true)
+        let showTps = prefBool(kPrefShowTps, defaultValue: true)
+
+        var parts: [String] = []
+        if showTokens {
+            parts.append(formatTokens(metrics.tokens))
+        }
+        if showCost {
+            parts.append(String(format: "$%.2f", metrics.cost))
+        }
+        if showTps {
+            if let tps = metrics.tps {
+                parts.append(String(format: "%.1f TPS", tps))
+            } else {
+                parts.append("— TPS")
+            }
+        }
+
+        if parts.isEmpty {
+            statusItem.button?.title = "⚡"
+        } else {
+            statusItem.button?.title = "⚡ \(active.rawValue) " + parts.joined(separator: " · ")
+        }
     }
 
     private func startMenuPolling() {
@@ -231,50 +350,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
-    private func refreshMenuSummary() {
-        fetchJson(path: "/api/stats?preset=today&source=all&tz=local") { [weak self] json in
-            guard let self = self,
-                  let summary = json["summary"] as? [String: Any],
-                  let meta = json["meta"] as? [String: Any] else { return }
+    private func applyWindowPayload(_ win: StatusBarWindow, json: [String: Any], isPrimary: Bool) {
+        guard let summary = json["summary"] as? [String: Any] else { return }
+        let totalTok = (summary["grand_total"] as? NSNumber)?.doubleValue ?? 0
+        let costTotal = (summary["cost_total"] as? NSNumber)?.doubleValue ?? 0
+        let noCacheTotal = (summary["no_cache_total"] as? NSNumber)?.doubleValue ?? 0
+        let calls = (summary["calls"] as? NSNumber)?.intValue ?? 0
+        let avgTps = (summary["avg_tps"] as? NSNumber)?.doubleValue
 
-            let todayTok = (summary["grand_total"] as? NSNumber)?.doubleValue ?? 0
-            let todayCost = (summary["cost_total"] as? NSNumber)?.doubleValue ?? 0
-            let todayCalls = (summary["calls"] as? NSNumber)?.intValue ?? 0
+        windowCache[win] = WindowMetrics(tokens: totalTok, cost: costTotal, tps: avgTps)
+
+        switch win {
+        case .d1:
+            infoTodayItem.title = String(
+                format: "今日 (1D): %@ (%d次) · $%.2f",
+                formatTokens(totalTok), calls, costTotal
+            )
+        case .h24:
+            info24hItem.title = String(
+                format: "近 24h: %@ (%d次) · $%.2f",
+                formatTokens(totalTok), calls, costTotal
+            )
+        case .d7:
+            infoPeriodItem.title = String(
+                format: "近 7 天 (7D): %@ · $%.2f (无缓存 $%.2f)",
+                formatTokens(totalTok), costTotal, noCacheTotal
+            )
+        }
+
+        if isPrimary {
             let burnTok = (summary["burn_tok_per_min"] as? NSNumber)?.doubleValue ?? 0
             let burnUsd = (summary["burn_usd_per_hr"] as? NSNumber)?.doubleValue ?? 0
+            let meta = json["meta"] as? [String: Any] ?? [:]
             let active5m = (meta["active_convs_5m"] as? NSNumber)?.intValue ?? 0
-
-            self.lastBarText = String(format: "$%.2f · %@", todayCost, self.formatTokens(todayTok))
-            self.updateStatusBarTitle()
-            self.infoTodayItem.title = String(
-                format: "今日: %@ (%d次) · $%.2f",
-                self.formatTokens(todayTok), todayCalls, todayCost
-            )
-            self.infoRateItem.title = String(
-                format: "5m活跃: %d · 速率 %@/m · $%.2f/h",
-                active5m, self.formatTokens(burnTok), burnUsd
+            let tpsText = avgTps.map { String(format: "%.1f TPS", $0) } ?? "— TPS"
+            infoRateItem.title = String(
+                format: "5m活跃: %d · %@/m · $%.2f/h · %@",
+                active5m, formatTokens(burnTok), burnUsd, tpsText
             )
 
             if let tools = json["tools"] as? [[String: Any]] {
                 let top = tools.prefix(3).compactMap { t -> String? in
                     guard let label = t["label"] as? String else { return nil }
                     let tok = (t["total"] as? NSNumber)?.doubleValue ?? 0
-                    return "\(label) \(self.formatTokens(tok))"
+                    return "\(label) \(formatTokens(tok))"
                 }
-                self.infoToolsItem.title = top.isEmpty ? "今日工具: 暂无" : "今日分布: " + top.joined(separator: " · ")
+                infoToolsItem.title = top.isEmpty
+                    ? "\(win.rawValue) 分布: 暂无"
+                    : "\(win.rawValue) 分布: " + top.joined(separator: " · ")
             }
+            updateStatusBarTitle()
         }
+    }
 
-        fetchJson(path: "/api/stats?preset=last_7d&source=all&tz=local") { [weak self] json in
-            guard let self = self,
-                  let summary = json["summary"] as? [String: Any] else { return }
-            let totalTok = (summary["grand_total"] as? NSNumber)?.doubleValue ?? 0
-            let cost7d = (summary["cost_total"] as? NSNumber)?.doubleValue ?? 0
-            let noCache7d = (summary["no_cache_total"] as? NSNumber)?.doubleValue ?? 0
-            self.infoPeriodItem.title = String(
-                format: "近7天: %@ · $%.2f (无缓存 $%.2f)",
-                self.formatTokens(totalTok), cost7d, noCache7d
-            )
+    private func refreshMenuSummary() {
+        let active = activeStatusWindow()
+        fetchJson(path: "/api/stats?preset=\(active.preset)&source=all&tz=local&refresh=true") { [weak self] json in
+            guard let self = self else { return }
+            self.applyWindowPayload(active, json: json, isPrimary: true)
+
+            for win in StatusBarWindow.allCases where win != active {
+                self.fetchJson(path: "/api/stats?preset=\(win.preset)&source=all&tz=local&refresh=false") { [weak self] otherJson in
+                    self?.applyWindowPayload(win, json: otherJson, isPrimary: false)
+                }
+            }
         }
     }
 
@@ -448,6 +587,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 self?.onReloadWebView()
             }
         }.resume()
+    }
+
+    @objc private func onRefreshFx() {
+        guard let url = URL(string: "\(kServerBaseURL)/api/fx/refresh") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
+            DispatchQueue.main.async {
+                self?.webView?.evaluateJavaScript("window.__atmSyncFx && window.__atmSyncFx();", completionHandler: nil)
+            }
+        }.resume()
+    }
+
+    @objc private func onSelectStatusWindow(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let win = StatusBarWindow(rawValue: raw) else { return }
+        UserDefaults.standard.set(win.rawValue, forKey: kPrefStatusBarWindow)
+        for (w, item) in statusWindowItems {
+            item.state = (w == win) ? .on : .off
+        }
+        updateStatusBarTitle()
+        refreshMenuSummary()
+    }
+
+    @objc private func onToggleStatusMetric(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        let prefKey: String
+        switch id {
+        case "tokens": prefKey = kPrefShowTokens
+        case "cost": prefKey = kPrefShowCost
+        case "tps": prefKey = kPrefShowTps
+        default: return
+        }
+        let next = !prefBool(prefKey, defaultValue: true)
+        UserDefaults.standard.set(next, forKey: prefKey)
+        statusMetricItems[id]?.state = next ? .on : .off
+        updateStatusBarTitle()
     }
 
     @objc private func onToggleAlwaysOnTop() {
