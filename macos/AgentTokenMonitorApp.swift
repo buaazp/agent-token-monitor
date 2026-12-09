@@ -47,7 +47,7 @@ private enum StatusBarWindow: String, CaseIterable {
         switch self {
         case .today: return "1D · 今日"
         case .last7d: return "7D · 近 7 天"
-        case .sinceMonday: return "1W · 本周一"
+        case .sinceMonday: return "1W · 本周"
         case .last24h: return "24h · 近 24 小时"
         case .last5h: return "5h · 近 5 小时"
         case .last1h: return "1h · 近 1 小时"
