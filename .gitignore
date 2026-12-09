@@ -1,0 +1,17 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# macOS & build artifacts
+.DS_Store
+dist/
+build/
+*.app/
+*.icns
+*.dSYM/
+
+# Logs & temporary exports
+*.log
+*.tmp
+*.png
+*.csv
