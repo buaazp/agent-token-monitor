@@ -127,6 +127,19 @@ pub fn extract_max_step_idx(values: Option<&Vec<ProtoVal<'_>>>) -> Option<i64> {
     max_idx
 }
 
+fn resolve_turn_idx(user_step_idxs: &[i64], step_idx: Option<i64>) -> Option<i64> {
+    let si = step_idx?;
+    if user_step_idxs.is_empty() || si < 0 {
+        return None;
+    }
+    let pos = user_step_idxs.partition_point(|&u| u <= si);
+    if pos > 0 {
+        Some(pos as i64)
+    } else {
+        None
+    }
+}
+
 fn nearest_step_ts(sorted_steps: &[(i64, i64)], target_idx: i64) -> i64 {
     if sorted_steps.is_empty() {
         return 0;
@@ -200,9 +213,18 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
         return parsed;
     };
 
-    let mut step_map: HashMap<String, (i64, Vec<u8>)> = HashMap::new();
+    let mut step_map: HashMap<String, (i64, i64, Vec<u8>)> = HashMap::new();
     let mut step_idx_ts: HashMap<i64, i64> = HashMap::new();
+    let mut user_step_idxs: Vec<i64> = Vec::new();
     let mut img_events: Vec<i64> = Vec::new();
+
+    if let Ok(mut stmt) = conn.prepare("SELECT idx FROM steps WHERE step_type = 14 ORDER BY idx ASC") {
+        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, i64>(0)) {
+            for idx in rows.flatten() {
+                user_step_idxs.push(idx);
+            }
+        }
+    }
 
     if let Ok(mut stmt) = conn.prepare("SELECT idx, metadata FROM steps WHERE metadata IS NOT NULL") {
         if let Ok(rows) = stmt.query_map([], |row| {
@@ -237,7 +259,7 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
                             s
                         }
                     };
-                    step_map.insert(bot_id, (ts, b9.to_vec()));
+                    step_map.insert(bot_id, (idx, ts, b9.to_vec()));
                 }
             }
         }
@@ -307,19 +329,19 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
                     }
                 }
 
-                let ts = if let Some(&(step_ts, _)) = step_map.get(&bot_id).filter(|(t, _)| *t > 0) {
+                let target_sidx = extract_max_step_idx(d.get(&2))
+                    .or(last_step_kv)
+                    .or_else(|| step_map.get(&bot_id).map(|(idx, _, _)| *idx));
+                let ts = if let Some(&(_, step_ts, _)) = step_map.get(&bot_id).filter(|(_, t, _)| *t > 0) {
                     step_ts
+                } else if let Some(sidx) = target_sidx {
+                    step_idx_ts
+                        .get(&sidx)
+                        .copied()
+                        .filter(|&t| t > 0)
+                        .unwrap_or_else(|| nearest_step_ts(&sorted_steps, sidx))
                 } else {
-                    let target_sidx = extract_max_step_idx(d.get(&2)).or(last_step_kv);
-                    if let Some(sidx) = target_sidx {
-                        step_idx_ts
-                            .get(&sidx)
-                            .copied()
-                            .filter(|&t| t > 0)
-                            .unwrap_or_else(|| nearest_step_ts(&sorted_steps, sidx))
-                    } else {
-                        sorted_steps.last().map(|&(_, t)| t).unwrap_or(0)
-                    }
+                    sorted_steps.last().map(|&(_, t)| t).unwrap_or(0)
                 };
 
                 let inp = first_varint(&u4, 2);
@@ -356,12 +378,13 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
                     thinking_tokens: think,
                     img_count: 0,
                     stream_sec,
+                    turn_idx: resolve_turn_idx(&user_step_idxs, target_sidx),
                 });
             }
         }
     }
 
-    for (bot_id, (ts, b9)) in step_map {
+    for (bot_id, (step_idx, ts, b9)) in step_map {
         if seen_bots.contains(&bot_id) {
             continue;
         }
@@ -375,9 +398,11 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
         if inp + cache_write + cache_read + out == 0 {
             continue;
         }
-        let mname = enum_to_name(me)
-            .map(|s| s.to_string())
-            .or_else(|| db_enum_map.get(&me).cloned())
+        // Prefer learned chat[21] name for this enum within the same DB over static fallback.
+        let mname = db_enum_map
+            .get(&me)
+            .cloned()
+            .or_else(|| enum_to_name(me).map(|s| s.to_string()))
             .unwrap_or_else(|| normalize_model_name("", me, ""));
 
         parsed.records.push(UsageRecord {
@@ -394,6 +419,7 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
             thinking_tokens: think,
             img_count: 0,
             stream_sec: 0.0,
+            turn_idx: resolve_turn_idx(&user_step_idxs, Some(step_idx)),
         });
     }
 
@@ -412,6 +438,7 @@ pub fn parse_antigravity_db(db_path: &Path, source: &str) -> ParsedFile {
             thinking_tokens: 0,
             img_count: 1,
             stream_sec: 0.0,
+            turn_idx: None,
         });
     }
 
@@ -536,5 +563,59 @@ mod tests {
             .find(|r| r.dedup_key.contains("bot_step_only"))
             .unwrap();
         assert_eq!(step_rec.model, "Gemini 5 Future (High)");
+        assert_eq!(gen_rec.turn_idx, Some(1));
+        assert_eq!(step_rec.turn_idx, Some(1));
+    }
+
+    #[test]
+    fn preserves_helium_orchestrator_label_on_enum_1669_for_gen_and_orphan_step() {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join("22222222-2222-2222-2222-222222222222.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);
+             CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);",
+        )
+        .unwrap();
+
+        let ts = 1_700_600_000u64;
+        conn.execute(
+            "INSERT INTO steps VALUES (0, 14, ?1)",
+            [pb_bytes(1, &pb_varint(1, ts))],
+        )
+        .unwrap();
+
+        let mut u9 = Vec::new();
+        u9.extend(pb_varint(1, 1669));
+        u9.extend(pb_varint(2, 200));
+        u9.extend(pb_varint(3, 40));
+        u9.extend(pb_bytes(7, b"bot_orphan_1669"));
+        let mut s2 = pb_bytes(1, &pb_varint(1, ts + 5));
+        s2.extend(pb_bytes(9, &u9));
+        conn.execute("INSERT INTO steps VALUES (2, 15, ?1)", [s2])
+            .unwrap();
+
+        let mut u4 = Vec::new();
+        u4.extend(pb_varint(1, 1669));
+        u4.extend(pb_varint(2, 500));
+        u4.extend(pb_varint(3, 100));
+        u4.extend(pb_bytes(7, b"bot_gen_1669"));
+        let mut m1 = Vec::new();
+        m1.extend(pb_varint(3, 1669));
+        m1.extend(pb_bytes(4, &u4));
+        m1.extend(pb_bytes(19, b"gemini-flash-worker-agy"));
+        m1.extend(pb_bytes(21, b"Gemini Helium (Orchestrator)"));
+        let mut gen = pb_bytes(1, &m1);
+        gen.extend(pb_varint(2, 1));
+        conn.execute("INSERT INTO gen_metadata VALUES (0, ?1)", [gen])
+            .unwrap();
+        drop(conn);
+
+        let parsed = parse_antigravity_db(&db_path, "antigravity-cli");
+        assert_eq!(parsed.records.len(), 2);
+        for rec in &parsed.records {
+            assert_eq!(rec.model, "Gemini Helium (Orchestrator)");
+            assert_eq!(rec.turn_idx, Some(1));
+        }
     }
 }

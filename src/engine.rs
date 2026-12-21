@@ -5,7 +5,7 @@ use crate::fx::{FxStatus, FxStore};
 use crate::model::{
     FileDescriptor, MetaPayload, ModelRow, ParsedFile, PricingSyncResult, RecentCallRow,
     SessionMeta, SourceSummary, StatsPayload, SummaryPayload, ToolRow, TrendBucket, UsageRecord,
-    WindowRow,
+    WindowModelBreakdown, WindowRow, WindowTurnBreakdown,
 };
 use crate::pricing::{
     model_color, source_color, source_display_name, PricingCatalog, IMAGE_GEN_UNIT_COST,
@@ -391,6 +391,8 @@ impl TelemetryEngine {
             }
         }
 
+        scoped_recs.sort_by_key(|r| (r.ts, r.turn_idx.unwrap_or(0)));
+
         let mut tot_calls = 0usize;
         let mut tot_imgs = 0u64;
         let mut tot_in = 0u64;
@@ -441,6 +443,92 @@ impl TelemetryEngine {
         }
         let mut by_tool: HashMap<&str, ToolAcc<'_>> = HashMap::new();
 
+        #[derive(Default)]
+        struct WinModelAcc {
+            calls: usize,
+            inp: u64,
+            cr: u64,
+            cw: u64,
+            out: u64,
+            think: u64,
+            total: u64,
+            c_in: f64,
+            c_cr: f64,
+            c_cw: f64,
+            c_out: f64,
+            nc: f64,
+            stream_sec: f64,
+            valid_stream_out: u64,
+            valid_stream_sec: f64,
+        }
+
+        impl WinModelAcc {
+            fn add(&mut self, r: &UsageRecord, c_in: f64, c_cr: f64, c_cw: f64, c_out: f64, nc: f64) {
+                self.calls += 1;
+                self.inp += r.input_tokens;
+                self.cr += r.cache_read_tokens;
+                self.cw += r.cache_write_tokens;
+                self.out += r.output_tokens;
+                self.think += r.thinking_tokens;
+                self.total += r.total_tokens();
+                self.c_in += c_in;
+                self.c_cr += c_cr;
+                self.c_cw += c_cw;
+                self.c_out += c_out;
+                self.nc += nc;
+                if r.stream_sec > 0.0 {
+                    self.stream_sec += r.stream_sec;
+                }
+                if r.stream_sec >= 0.5 && r.output_tokens > 0 && (r.output_tokens as f64 / r.stream_sec) <= 1000.0 {
+                    self.valid_stream_out += r.output_tokens;
+                    self.valid_stream_sec += r.stream_sec;
+                }
+            }
+
+            fn into_breakdown(self, model: String, idx: usize) -> WindowModelBreakdown {
+                let in_all = self.inp + self.cr + self.cw;
+                let cache_hit_rate = if in_all > 0 {
+                    round1(self.cr as f64 / in_all as f64 * 100.0)
+                } else {
+                    0.0
+                };
+                let cost_usd = self.c_in + self.c_cr + self.c_cw + self.c_out;
+                let avg_tps = if self.valid_stream_sec > 0.0 {
+                    Some(round1(self.valid_stream_out as f64 / self.valid_stream_sec))
+                } else {
+                    None
+                };
+                let color = model_color(&model, idx).to_string();
+                WindowModelBreakdown {
+                    model,
+                    calls: self.calls,
+                    input: self.inp,
+                    cache_read: self.cr,
+                    cache_write: self.cw,
+                    out: self.out,
+                    think: self.think,
+                    total: self.total,
+                    cache_hit_rate,
+                    cost_usd: round4(cost_usd),
+                    cost_in: round4(self.c_in),
+                    cost_cache_read: round4(self.c_cr),
+                    cost_cache_write: round4(self.c_cw),
+                    cost_out: round4(self.c_out),
+                    no_cache_usd: round4(self.nc),
+                    stream_sec: round1(self.stream_sec),
+                    avg_tps,
+                    color,
+                }
+            }
+        }
+
+        #[derive(Default)]
+        struct WinTurnAcc {
+            stats: WinModelAcc,
+            model_order: Vec<String>,
+            model_map: HashMap<String, WinModelAcc>,
+        }
+
         struct WinAcc<'a> {
             id: String,
             source: &'a str,
@@ -451,10 +539,20 @@ impl TelemetryEngine {
             cr: u64,
             cw: u64,
             out: u64,
+            think: u64,
             total: u64,
             cost: f64,
+            c_in: f64,
+            c_cr: f64,
+            c_cw: f64,
+            c_out: f64,
             nc: f64,
-            models: HashSet<&'a str>,
+            stream_sec: f64,
+            valid_stream_out: u64,
+            valid_stream_sec: f64,
+            model_order: Vec<String>,
+            model_map: HashMap<String, WinModelAcc>,
+            turn_map: BTreeMap<i64, WinTurnAcc>,
             last_ts: i64,
         }
         let mut by_root: HashMap<(&str, String), WinAcc<'_>> = HashMap::new();
@@ -500,10 +598,20 @@ impl TelemetryEngine {
                     cr: 0,
                     cw: 0,
                     out: 0,
+                    think: 0,
                     total: 0,
                     cost: 0.0,
+                    c_in: 0.0,
+                    c_cr: 0.0,
+                    c_cw: 0.0,
+                    c_out: 0.0,
                     nc: 0.0,
-                    models: HashSet::new(),
+                    stream_sec: 0.0,
+                    valid_stream_out: 0,
+                    valid_stream_sec: 0.0,
+                    model_order: Vec::new(),
+                    model_map: HashMap::new(),
+                    turn_map: BTreeMap::new(),
                     last_ts: 0,
                 });
             if r.ts > win.last_ts {
@@ -632,10 +740,42 @@ impl TelemetryEngine {
             win.cr += r.cache_read_tokens;
             win.cw += r.cache_write_tokens;
             win.out += r.output_tokens;
+            win.think += r.thinking_tokens;
             win.total += r_tot;
             win.cost += c_tot;
+            win.c_in += c_in;
+            win.c_cr += c_cr;
+            win.c_cw += c_cw;
+            win.c_out += c_out;
             win.nc += nc_tot;
-            win.models.insert(&r.model);
+            if r.stream_sec > 0.0 {
+                win.stream_sec += r.stream_sec;
+            }
+            if r.stream_sec >= 0.5 && r.output_tokens > 0 && (r.output_tokens as f64 / r.stream_sec) <= 1000.0 {
+                win.valid_stream_out += r.output_tokens;
+                win.valid_stream_sec += r.stream_sec;
+            }
+            if !win.model_map.contains_key(&r.model) {
+                win.model_order.push(r.model.clone());
+            }
+            win.model_map
+                .entry(r.model.clone())
+                .or_default()
+                .add(r, c_in, c_cr, c_cw, c_out, nc_tot);
+
+            if r.session_id == win.id {
+                if let Some(turn_idx) = r.turn_idx {
+                    let tacc = win.turn_map.entry(turn_idx).or_default();
+                    tacc.stats.add(r, c_in, c_cr, c_cw, c_out, nc_tot);
+                    if !tacc.model_map.contains_key(&r.model) {
+                        tacc.model_order.push(r.model.clone());
+                    }
+                    tacc.model_map
+                        .entry(r.model.clone())
+                        .or_default()
+                        .add(r, c_in, c_cr, c_cw, c_out, nc_tot);
+                }
+            }
 
             bucket.calls += 1;
             bucket.input += r.input_tokens;
@@ -724,9 +864,93 @@ impl TelemetryEngine {
         let windows: Vec<WindowRow> = win_accs
             .into_iter()
             .take(100)
-            .map(|w| {
-                let mut ms: Vec<String> = w.models.into_iter().map(|s| s.to_string()).collect();
-                ms.sort();
+            .map(|mut w| {
+                let models = std::mem::take(&mut w.model_order);
+                let model_flow = format_model_flow(&models);
+                let model_breakdown: Vec<WindowModelBreakdown> = models
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, m)| w.model_map.remove(m).map(|acc| acc.into_breakdown(m.clone(), idx)))
+                    .collect();
+
+                let turns_count = w.turn_map.len();
+                let all_turns: Vec<WindowTurnBreakdown> = w
+                    .turn_map
+                    .into_iter()
+                    .rev()
+                    .map(|(turn_idx, mut t)| {
+                        let t_flow = format_model_flow(&t.model_order);
+                        let multi_model = t.model_order.len() > 1;
+                        let t_models: Vec<WindowModelBreakdown> = t
+                            .model_order
+                            .into_iter()
+                            .enumerate()
+                            .filter_map(|(idx, m)| t.model_map.remove(&m).map(|acc| acc.into_breakdown(m, idx)))
+                            .collect();
+                        let in_all = t.stats.inp + t.stats.cr + t.stats.cw;
+                        let cache_hit_rate = if in_all > 0 {
+                            round1(t.stats.cr as f64 / in_all as f64 * 100.0)
+                        } else {
+                            0.0
+                        };
+                        let t_cost = t.stats.c_in + t.stats.c_cr + t.stats.c_cw + t.stats.c_out;
+                        let t_avg_tps = if t.stats.valid_stream_sec > 0.0 {
+                            Some(round1(t.stats.valid_stream_out as f64 / t.stats.valid_stream_sec))
+                        } else {
+                            None
+                        };
+                        WindowTurnBreakdown {
+                            turn_idx,
+                            model_flow: t_flow,
+                            multi_model,
+                            calls: t.stats.calls,
+                            input: t.stats.inp,
+                            cache_read: t.stats.cr,
+                            cache_write: t.stats.cw,
+                            out: t.stats.out,
+                            think: t.stats.think,
+                            total: t.stats.total,
+                            cache_hit_rate,
+                            cost_usd: round4(t_cost),
+                            cost_in: round4(t.stats.c_in),
+                            cost_cache_read: round4(t.stats.c_cr),
+                            cost_cache_write: round4(t.stats.c_cw),
+                            cost_out: round4(t.stats.c_out),
+                            no_cache_usd: round4(t.stats.nc),
+                            saved_usd: round4((t.stats.nc - t_cost).max(0.0)),
+                            stream_sec: round1(t.stats.stream_sec),
+                            avg_tps: t_avg_tps,
+                            models: t_models,
+                        }
+                    })
+                    .collect();
+
+                let turns: Vec<WindowTurnBreakdown> = if all_turns.len() <= 15 {
+                    all_turns
+                } else {
+                    // Preserve multi-model turns up to 15, filling remaining slots with latest turns.
+                    let mut picked: Vec<WindowTurnBreakdown> = Vec::with_capacity(15);
+                    let mut multi_indices: HashSet<i64> = HashSet::new();
+                    for t in &all_turns {
+                        if t.multi_model && picked.len() < 15 {
+                            multi_indices.insert(t.turn_idx);
+                        }
+                    }
+                    for t in all_turns {
+                        if multi_indices.contains(&t.turn_idx) || picked.len() < 15 {
+                            if picked.len() < 15 {
+                                picked.push(t);
+                            }
+                        }
+                    }
+                    picked
+                };
+
+                let avg_tps = if w.valid_stream_sec > 0.0 {
+                    Some(round1(w.valid_stream_out as f64 / w.valid_stream_sec))
+                } else {
+                    None
+                };
                 let last_time = if w.last_ts > 0 {
                     tz.timestamp_opt(w.last_ts, 0)
                         .single()
@@ -747,10 +971,21 @@ impl TelemetryEngine {
                     cache_read: w.cr,
                     cache_write: w.cw,
                     out: w.out,
+                    think: w.think,
                     total: w.total,
                     cost_usd: round2(w.cost),
+                    cost_in: round4(w.c_in),
+                    cost_cache_read: round4(w.c_cr),
+                    cost_cache_write: round4(w.c_cw),
+                    cost_out: round4(w.c_out),
                     no_cache_usd: round2(w.nc),
-                    models: ms,
+                    stream_sec: round1(w.stream_sec),
+                    avg_tps,
+                    models,
+                    model_flow,
+                    model_breakdown,
+                    turns_count,
+                    turns,
                     last_time,
                     color: source_color(w.source).to_string(),
                 }
@@ -897,6 +1132,34 @@ impl TelemetryEngine {
             trend,
             windows,
             recent_calls,
+        }
+    }
+}
+
+fn format_model_flow(models: &[String]) -> String {
+    match models.len() {
+        0 => String::new(),
+        1 => models[0].clone(),
+        n => {
+            let first = models[0].as_str();
+            let mut last = models[n - 1].as_str();
+            let stripped_buf: String;
+            if first.to_ascii_lowercase().starts_with("orchestrator") {
+                if let Some(prefix) = last.strip_suffix("(Orchestrator)") {
+                    stripped_buf = prefix.trim().to_string();
+                    last = stripped_buf.as_str();
+                }
+            }
+            let extra = if n > 2 {
+                format!(" (+{})", n - 2)
+            } else {
+                String::new()
+            };
+            if !last.is_empty() && last != first {
+                format!("{first} → {last}{extra}")
+            } else {
+                format!("{first}{extra}")
+            }
         }
     }
 }
@@ -1400,6 +1663,7 @@ mod tests {
                     thinking_tokens: 0,
                     img_count: 0,
                     stream_sec: 2.0, // 50 TPS
+                    turn_idx: None,
                 },
                 UsageRecord {
                     ts: now - 30,
@@ -1415,6 +1679,7 @@ mod tests {
                     thinking_tokens: 0,
                     img_count: 0,
                     stream_sec: 2.0, // 100 TPS; avg = 300 / 4 = 75.0 TPS
+                    turn_idx: None,
                 },
                 UsageRecord {
                     ts: now - 10,
@@ -1430,6 +1695,7 @@ mod tests {
                     thinking_tokens: 0,
                     img_count: 0,
                     stream_sec: 0.2, // filtered out (< 0.5s)
+                    turn_idx: None,
                 },
                 UsageRecord {
                     ts: now - 5,
@@ -1445,6 +1711,7 @@ mod tests {
                     thinking_tokens: 0,
                     img_count: 0,
                     stream_sec: 1.0, // filtered out (> 1000 TPS)
+                    turn_idx: None,
                 },
             ];
         }
@@ -1452,5 +1719,70 @@ mod tests {
         let payload = engine.compute_payload("last_24h", "all", None, None, Some(8.0), false);
         assert_eq!(payload.summary.avg_tps, Some(75.0));
         assert_eq!(payload.summary.latest_tps, Some(100.0));
+    }
+
+    #[test]
+    fn aggregates_window_model_flow_and_turn_breakdown() {
+        let tmp = TempDir::new().unwrap();
+        let engine = TelemetryEngine::new(
+            DiscoveryConfig::empty(),
+            None,
+            tmp.path().join("pricing.json"),
+            tmp.path().join("or.json"),
+            tmp.path().join("fx.json"),
+        )
+        .unwrap();
+
+        let now = Utc::now().timestamp();
+        {
+            let mut snap = engine.latest.write().unwrap();
+            snap.records = vec![
+                UsageRecord {
+                    ts: now - 60,
+                    source: "antigravity-cli".into(),
+                    session_id: "root1".into(),
+                    dedup_key: "k1".into(),
+                    model: "Orchestrator (Neon)".into(),
+                    model_id: "gemini-pro-orchestrator-neon".into(),
+                    input_tokens: 1000,
+                    cache_read_tokens: 9000,
+                    cache_write_tokens: 0,
+                    output_tokens: 200,
+                    thinking_tokens: 50,
+                    img_count: 0,
+                    stream_sec: 2.0,
+                    turn_idx: Some(1),
+                },
+                UsageRecord {
+                    ts: now - 40,
+                    source: "antigravity-cli".into(),
+                    session_id: "root1".into(),
+                    dedup_key: "k2".into(),
+                    model: "Gemini Helium (Orchestrator)".into(),
+                    model_id: "gemini-flash-worker-agy".into(),
+                    input_tokens: 2000,
+                    cache_read_tokens: 18000,
+                    cache_write_tokens: 0,
+                    output_tokens: 600,
+                    thinking_tokens: 100,
+                    img_count: 0,
+                    stream_sec: 2.0,
+                    turn_idx: Some(1),
+                },
+            ];
+        }
+
+        let payload = engine.compute_payload("last_24h", "all", None, None, Some(8.0), false);
+        assert_eq!(payload.windows.len(), 1);
+        let w = &payload.windows[0];
+        assert_eq!(w.model_flow, "Orchestrator (Neon) → Gemini Helium");
+        assert_eq!(w.model_breakdown.len(), 2);
+        assert_eq!(w.model_breakdown[0].model, "Orchestrator (Neon)");
+        assert_eq!(w.model_breakdown[1].model, "Gemini Helium (Orchestrator)");
+        assert_eq!(w.turns_count, 1);
+        assert_eq!(w.turns.len(), 1);
+        assert!(w.turns[0].multi_model);
+        assert_eq!(w.turns[0].model_flow, "Orchestrator (Neon) → Gemini Helium");
+        assert_eq!(w.turns[0].models.len(), 2);
     }
 }

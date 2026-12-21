@@ -56,6 +56,8 @@ pub struct UsageRecord {
     pub img_count: u32,
     #[serde(default)]
     pub stream_sec: f64,
+    #[serde(default)]
+    pub turn_idx: Option<i64>,
 }
 
 impl UsageRecord {
@@ -229,6 +231,55 @@ pub struct TrendBucket {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowModelBreakdown {
+    pub model: String,
+    pub calls: usize,
+    #[serde(rename = "in")]
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub out: u64,
+    pub think: u64,
+    pub total: u64,
+    pub cache_hit_rate: f64,
+    pub cost_usd: f64,
+    pub cost_in: f64,
+    pub cost_cache_read: f64,
+    pub cost_cache_write: f64,
+    pub cost_out: f64,
+    pub no_cache_usd: f64,
+    pub stream_sec: f64,
+    pub avg_tps: Option<f64>,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowTurnBreakdown {
+    pub turn_idx: i64,
+    pub model_flow: String,
+    pub multi_model: bool,
+    pub calls: usize,
+    #[serde(rename = "in")]
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub out: u64,
+    pub think: u64,
+    pub total: u64,
+    pub cache_hit_rate: f64,
+    pub cost_usd: f64,
+    pub cost_in: f64,
+    pub cost_cache_read: f64,
+    pub cost_cache_write: f64,
+    pub cost_out: f64,
+    pub no_cache_usd: f64,
+    pub saved_usd: f64,
+    pub stream_sec: f64,
+    pub avg_tps: Option<f64>,
+    pub models: Vec<WindowModelBreakdown>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowRow {
     pub id: String,
     pub source: String,
@@ -242,10 +293,21 @@ pub struct WindowRow {
     pub cache_read: u64,
     pub cache_write: u64,
     pub out: u64,
+    pub think: u64,
     pub total: u64,
     pub cost_usd: f64,
+    pub cost_in: f64,
+    pub cost_cache_read: f64,
+    pub cost_cache_write: f64,
+    pub cost_out: f64,
     pub no_cache_usd: f64,
+    pub stream_sec: f64,
+    pub avg_tps: Option<f64>,
     pub models: Vec<String>,
+    pub model_flow: String,
+    pub model_breakdown: Vec<WindowModelBreakdown>,
+    pub turns_count: usize,
+    pub turns: Vec<WindowTurnBreakdown>,
     pub last_time: String,
     pub color: String,
 }

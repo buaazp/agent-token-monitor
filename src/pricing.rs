@@ -36,6 +36,7 @@ pub fn enum_to_name(model_enum: u64) -> Option<&'static str> {
         1532 => Some("Gemini 4 Neon (High)"),
         1535 => Some("Gemini 4 Neon (XHigh)"),
         1537 => Some("Orchestrator (Neon)"),
+        1556 => Some("Gemini Helium (High)"),
         1667 => Some("Orchestrator (Carbon)"),
         1669 => Some("Gemini Flash"),
         _ => None,
@@ -44,26 +45,35 @@ pub fn enum_to_name(model_enum: u64) -> Option<&'static str> {
 
 fn slug_to_canonical(slug: &str) -> Option<&'static str> {
     match slug {
-        "gemini-4-hydrogen-high" | "gemini-4-hydrogen" => Some("Gemini 4 Hydrogen (High)"),
-        "gemini-4-hydrogen-medium" => Some("Gemini 4 Hydrogen (Medium)"),
-        "gemini-4-hydrogen-low" => Some("Gemini 4 Hydrogen (Low)"),
-        "gemini-4-hydrogen-xhigh" => Some("Gemini 4 Hydrogen (XHigh)"),
-        "gemini-4-argon-high" | "gemini-4-argon" => Some("Gemini 4 Argon (High)"),
-        "gemini-4-argon-medium" => Some("Gemini 4 Argon (Medium)"),
-        "gemini-4-argon-low" => Some("Gemini 4 Argon (Low)"),
-        "gemini-4-argon-xhigh" => Some("Gemini 4 Argon (XHigh)"),
-        "gemini-4-carbon-high" | "gemini-4-carbon" => Some("Gemini 4 Carbon (High)"),
-        "gemini-4-carbon-medium" => Some("Gemini 4 Carbon (Medium)"),
-        "gemini-4-carbon-low" => Some("Gemini 4 Carbon (Low)"),
-        "gemini-4-carbon-xhigh" => Some("Gemini 4 Carbon (XHigh)"),
-        "gemini-4-neon-high" | "gemini-4-neon" => Some("Gemini 4 Neon (High)"),
-        "gemini-4-neon-medium" => Some("Gemini 4 Neon (Medium)"),
-        "gemini-4-neon-low" => Some("Gemini 4 Neon (Low)"),
-        "gemini-4-neon-xhigh" | "model-placeholder-m535" => Some("Gemini 4 Neon (XHigh)"),
+        "gemini-4-hydrogen-high" | "gemini-4-hydrogen" | "gemini-hydrogen-high" | "gemini-hydrogen" => Some("Gemini 4 Hydrogen (High)"),
+        "gemini-4-hydrogen-medium" | "gemini-hydrogen-medium" => Some("Gemini 4 Hydrogen (Medium)"),
+        "gemini-4-hydrogen-low" | "gemini-hydrogen-low" => Some("Gemini 4 Hydrogen (Low)"),
+        "gemini-4-hydrogen-xhigh" | "gemini-hydrogen-xhigh" => Some("Gemini 4 Hydrogen (XHigh)"),
+        "gemini-4-hydrogen-orchestrator" | "gemini-hydrogen-orchestrator" => Some("Gemini 4 Hydrogen (Orchestrator)"),
+        "gemini-4-argon-high" | "gemini-4-argon" | "gemini-argon-high" | "gemini-argon" => Some("Gemini 4 Argon (High)"),
+        "gemini-4-argon-medium" | "gemini-argon-medium" => Some("Gemini 4 Argon (Medium)"),
+        "gemini-4-argon-low" | "gemini-argon-low" => Some("Gemini 4 Argon (Low)"),
+        "gemini-4-argon-xhigh" | "gemini-argon-xhigh" => Some("Gemini 4 Argon (XHigh)"),
+        "gemini-4-argon-orchestrator" | "gemini-argon-orchestrator" => Some("Gemini 4 Argon (Orchestrator)"),
+        "gemini-4-carbon-high" | "gemini-4-carbon" | "gemini-carbon-high" | "gemini-carbon" => Some("Gemini 4 Carbon (High)"),
+        "gemini-4-carbon-medium" | "gemini-carbon-medium" => Some("Gemini 4 Carbon (Medium)"),
+        "gemini-4-carbon-low" | "gemini-carbon-low" => Some("Gemini 4 Carbon (Low)"),
+        "gemini-4-carbon-xhigh" | "gemini-carbon-xhigh" => Some("Gemini 4 Carbon (XHigh)"),
+        "gemini-4-carbon-orchestrator" | "gemini-carbon-orchestrator" => Some("Gemini 4 Carbon (Orchestrator)"),
+        "gemini-4-neon-high" | "gemini-4-neon" | "gemini-neon-high" | "gemini-neon" => Some("Gemini 4 Neon (High)"),
+        "gemini-4-neon-medium" | "gemini-neon-medium" => Some("Gemini 4 Neon (Medium)"),
+        "gemini-4-neon-low" | "gemini-neon-low" => Some("Gemini 4 Neon (Low)"),
+        "gemini-4-neon-xhigh" | "gemini-neon-xhigh" | "model-placeholder-m535" => Some("Gemini 4 Neon (XHigh)"),
+        "gemini-4-neon-orchestrator" | "gemini-neon-orchestrator" => Some("Gemini 4 Neon (Orchestrator)"),
+        "gemini-helium-orchestrator" | "gemini-4-helium-orchestrator" => Some("Gemini Helium (Orchestrator)"),
+        "gemini-helium-high" | "gemini-4-helium-high" | "gemini-helium" | "gemini-4-helium" => Some("Gemini Helium (High)"),
+        "gemini-helium-medium" | "gemini-4-helium-medium" => Some("Gemini Helium (Medium)"),
+        "gemini-helium-low" | "gemini-4-helium-low" => Some("Gemini Helium (Low)"),
+        "gemini-helium-xhigh" | "gemini-4-helium-xhigh" => Some("Gemini Helium (XHigh)"),
         "gemini-pro-orchestrator-neon" => Some("Orchestrator (Neon)"),
         "gemini-pro-orchestrator-carbon" | "gemini-pro-orchestrator" => Some("Orchestrator (Carbon)"),
         "gemini-pro-orchestrator-argon" => Some("Orchestrator (Argon)"),
-        "gemini-flash-worker-agy" => Some("Gemini Flash"),
+        "gemini-flash-worker-agy" | "gemini-flash" => Some("Gemini Flash"),
         "gemini-3.8-flash-high" => Some("Gemini 3.8 Flash (High)"),
         "gemini-3.8-flash-medium" => Some("Gemini 3.8 Flash (Medium)"),
         "gemini-3.8-flash-low" => Some("Gemini 3.8 Flash (Low)"),
@@ -103,6 +113,7 @@ fn format_effort(raw: &str) -> &'static str {
         "high" => "High",
         "medium" => "Medium",
         "low" => "Low",
+        "orchestrator" => "Orchestrator",
         _ => "",
     }
 }
@@ -140,12 +151,7 @@ fn normalize_candidate(cand: &str) -> Option<String> {
         return Some(exact.to_string());
     }
 
-    // Keep exact built-in display names when already formatted
-    if builtin_rate(&s_norm).is_some() && s_norm.contains(' ') {
-        return Some(s_norm);
-    }
-
-    // Strip parentheses for slug match, e.g., "Gemini 4 Neon (High)" -> "gemini-4-neon-high"
+    // Strip parentheses for slug match, e.g., "Gemini Neon (High)" -> "gemini-neon-high"
     let paren_slug = slug
         .replace('(', "")
         .replace(')', "")
@@ -154,6 +160,11 @@ fn normalize_candidate(cand: &str) -> Option<String> {
         .to_string();
     if let Some(exact) = slug_to_canonical(&paren_slug) {
         return Some(exact.to_string());
+    }
+
+    // Keep exact built-in display names when already formatted
+    if builtin_rate(&s_norm).is_some() && s_norm.contains(' ') {
+        return Some(s_norm);
     }
 
     // Dynamic Gemini pattern: gemini-<ver>-<codename>[-<effort>]
@@ -219,22 +230,36 @@ fn capitalize(s: &str) -> String {
 }
 
 pub fn normalize_model_name(raw_name: &str, model_enum: u64, model_id: &str) -> String {
+    let rn = raw_name.trim();
+    let mid = model_id.trim();
+
+    // Prefer explicit display name (e.g. chat[21]) over model_enum/model_id:
+    // Antigravity reuses enum 1669 / `gemini-flash-worker-agy` across multiple worker models.
+    if !rn.is_empty() {
+        if let Some(mapped) = normalize_candidate(rn) {
+            return mapped;
+        }
+        if rn.contains(' ') && !rn.to_ascii_lowercase().starts_with("model_placeholder") {
+            return rn
+                .replace("(Extra High)", "(XHigh)")
+                .replace("(extra high)", "(XHigh)")
+                .replace("(extra_high)", "(XHigh)");
+        }
+    }
     if model_enum > 0 {
         if let Some(name) = enum_to_name(model_enum) {
             return name.to_string();
         }
     }
-    for cand in [raw_name, model_id] {
-        if !cand.trim().is_empty() {
-            if let Some(mapped) = normalize_candidate(cand) {
-                return mapped;
-            }
+    if !mid.is_empty() {
+        if let Some(mapped) = normalize_candidate(mid) {
+            return mapped;
         }
     }
-    let fallback = if !raw_name.trim().is_empty() {
-        raw_name.trim()
-    } else if !model_id.trim().is_empty() {
-        model_id.trim()
+    let fallback = if !rn.is_empty() {
+        rn
+    } else if !mid.is_empty() {
+        mid
     } else if model_enum > 0 {
         return format!("Unknown({model_enum})");
     } else {
@@ -262,7 +287,7 @@ pub fn builtin_rate(name: &str) -> Option<PricingRate> {
             output: 15.00,
         });
     }
-    if low.contains("hydrogen") {
+    if low.contains("hydrogen") || low.contains("helium") {
         return Some(PricingRate {
             input: 1.50,
             cache_read: 0.075,
@@ -684,6 +709,8 @@ pub fn model_color(name: &str, idx: usize) -> &'static str {
         "#22d3ee"
     } else if low.contains("hydrogen") {
         "#06b6d4"
+    } else if low.contains("helium") {
+        "#8b5cf6"
     } else if low.contains("argon") {
         "#6366f1"
     } else if low.contains("carbon") {
@@ -718,6 +745,32 @@ mod tests {
         assert_eq!(normalize_model_name("", 1537, ""), "Orchestrator (Neon)");
         assert_eq!(normalize_model_name("", 1667, ""), "Orchestrator (Carbon)");
         assert_eq!(normalize_model_name("", 1669, ""), "Gemini Flash");
+        assert_eq!(
+            normalize_model_name("Gemini Helium (Orchestrator)", 1669, "gemini-flash-worker-agy"),
+            "Gemini Helium (Orchestrator)"
+        );
+        assert_eq!(
+            normalize_model_name("Gemini 4 Hydrogen (Orchestrator)", 1669, "gemini-flash-worker-agy"),
+            "Gemini 4 Hydrogen (Orchestrator)"
+        );
+        assert_eq!(
+            normalize_model_name("Gemini Flash", 1669, "gemini-flash-worker-agy"),
+            "Gemini Flash"
+        );
+        assert_eq!(
+            normalize_model_name("Gemini Helium (High)", 1556, "gemini-4-helium"),
+            "Gemini Helium (High)"
+        );
+        assert_eq!(
+            normalize_model_name("Gemini Neon (High)", 1532, "gemini-4-neon"),
+            "Gemini 4 Neon (High)"
+        );
+        let r_helium = builtin_rate("Gemini Helium (Orchestrator)").unwrap();
+        assert_eq!(r_helium.input, 1.50);
+        assert_eq!(r_helium.cache_read, 0.075);
+        assert_eq!(r_helium.output, 7.50);
+        let r_helium_h = builtin_rate("Gemini Helium (High)").unwrap();
+        assert_eq!(r_helium_h.input, 1.50);
         assert_eq!(normalize_model_name("MODEL_PLACEHOLDER_M535", 0, ""), "Gemini 4 Neon (XHigh)");
         assert_eq!(normalize_model_name("gpt-6.2-astra", 0, ""), "GPT-6.2 Astra");
         assert_eq!(normalize_model_name("claude-opus-4-6-20260101", 0, ""), "Claude Opus 4.6");

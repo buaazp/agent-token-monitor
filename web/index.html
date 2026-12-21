@@ -545,9 +545,76 @@
     .tab-btn.active { background: var(--accent-soft); border-color: rgba(56, 189, 248, 0.5); color: var(--accent); }
     .tab-badge { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); color: var(--text-1); }
 
-    .window-title-cell { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-    .model-tags { display: inline-flex; gap: 4px; flex-wrap: wrap; max-width: 260px; }
-    .m-tag { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(148, 163, 184, 0.12); color: var(--text-1); border: 1px solid rgba(148, 163, 184, 0.15); }
+    .window-title-cell { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .model-tags { display: inline-flex; gap: 4px; flex-wrap: wrap; max-width: 360px; align-items: center; }
+    .m-tag { font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: rgba(148, 163, 184, 0.12); color: var(--text-1); border: 1px solid rgba(148, 163, 184, 0.18); display: inline-flex; align-items: center; gap: 5px; }
+    .model-flow-pill {
+      display: inline-flex; align-items: center; gap: 6px; max-width: 360px;
+      font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
+      background: rgba(148, 163, 184, 0.11); color: var(--text-0);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .model-flow-pill.multi {
+      background: rgba(56, 189, 248, 0.10);
+      border-color: rgba(56, 189, 248, 0.34);
+      color: #bae6fd;
+    }
+    .flow-count {
+      font-family: var(--mono); font-size: 10px; padding: 0 5px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.72); color: var(--text-2); border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    tr.win-row { cursor: pointer; }
+    .win-chevron { font-size: 10px; color: var(--text-3); transition: transform 0.15s ease; display: inline-block; flex-shrink: 0; }
+    tr.win-row.expanded .win-chevron { transform: rotate(90deg); color: var(--accent); }
+    tr.win-detail-row > td {
+      padding: 0 !important; text-align: left !important; font-family: var(--sans) !important;
+      background: rgba(9, 14, 26, 0.85); border-bottom: 1px solid rgba(56, 189, 248, 0.22);
+    }
+    .win-detail-panel { padding: 12px 16px 14px 30px; display: flex; flex-direction: column; gap: 10px; white-space: normal; }
+    .wd-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .wd-title { font-weight: 700; font-size: 12.5px; color: var(--text-0); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .wd-pills { display: inline-flex; gap: 6px; align-items: center; }
+    .wd-pill { font-family: var(--mono); font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: rgba(148, 163, 184, 0.14); color: var(--text-1); }
+    .wd-pill.cost { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); font-weight: 700; }
+    .wd-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 14px; font-size: 11.5px; color: var(--text-2); padding-bottom: 8px; border-bottom: 1px solid rgba(148, 163, 184, 0.12); }
+    .wd-kv { display: flex; justify-content: space-between; gap: 10px; }
+    .wd-kv b { font-family: var(--mono); color: var(--text-0); font-weight: 600; }
+    .wd-sec-lbl { font-size: 11px; font-weight: 700; color: var(--text-2); letter-spacing: 0.02em; margin-top: 2px; }
+    .wd-models-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 8px; }
+    .wd-model-card {
+      background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border); border-radius: 9px;
+      padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .wd-model-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: var(--text-0); }
+    .wd-model-meta { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+    .wd-turns-list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; padding-right: 4px; }
+    .wd-turn-item {
+      background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 8px; padding: 7px 10px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .wd-turn-item.multi { border-color: rgba(56, 189, 248, 0.32); background: rgba(14, 30, 52, 0.55); }
+    .wd-turn-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; flex-wrap: wrap; }
+    .wd-turn-sub { display: flex; flex-wrap: wrap; gap: 8px 14px; font-family: var(--mono); font-size: 10.5px; color: var(--text-2); padding-left: 10px; }
+
+    .win-tooltip {
+      position: fixed; z-index: 85; pointer-events: none;
+      background: rgba(7, 11, 20, 0.97);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      border-radius: 12px; padding: 11px 13px;
+      font-size: 11.5px; box-shadow: 0 16px 36px rgba(0, 0, 0, 0.62);
+      display: none; width: 410px; max-width: calc(100vw - 24px);
+    }
+    .wt-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 7px; border-bottom: 1px solid rgba(148, 163, 184, 0.16); }
+    .wt-title { font-weight: 700; font-size: 12px; color: var(--text-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wt-kv-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+    .wt-kv { display: flex; justify-content: space-between; gap: 10px; color: var(--text-2); font-size: 11px; }
+    .wt-kv span:last-child { font-family: var(--mono); color: var(--text-0); font-weight: 600; text-align: right; }
+    .wt-sec { border-top: 1px solid rgba(148, 163, 184, 0.14); padding-top: 7px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px; }
+    .wt-m-row { display: flex; flex-direction: column; gap: 2px; }
+    .wt-m-top { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; font-weight: 700; color: var(--text-0); }
+    .wt-m-sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); }
 
     .src-badge {
       display: inline-block;
@@ -905,6 +972,7 @@
   </div>
 
   <div id="trendTooltip" class="trend-tooltip"></div>
+  <div id="winTooltip" class="win-tooltip"></div>
   <div id="toast" class="toast"></div>
 
   <script>
@@ -934,6 +1002,7 @@
         lastGrandTotal: null,
         lastCostTotal: null,
         seenCallKeys: new Set(),
+        expandedWinKeys: new Set(),
         firstLoadDone: false,
         pollTimer: null,
         fetching: false
@@ -1409,6 +1478,142 @@
         });
       }
 
+      function winKey(w) {
+        return `${w.source}|${w.id}`;
+      }
+
+      function renderWinModelPill(w) {
+        const mb = w.model_breakdown || [];
+        const flow = w.model_flow || (w.models || []).join(" → ") || "-";
+        if (mb.length > 1 || flow.includes("→")) {
+          const dots = mb.slice(0, 3).map((m) => `<span class="dot" style="background:${escHtml(m.color)};"></span>`).join("");
+          const badge = `${mb.length} 模型` + (w.turns_count > 0 ? ` · ${w.turns_count} 轮` : "");
+          return `<span class="model-flow-pill multi" title="${escHtml(flow)}">${dots}<span>${escHtml(flow)}</span><span class="flow-count">${escHtml(badge)}</span></span>`;
+        }
+        const m0 = mb[0];
+        const dot = m0 ? `<span class="dot" style="background:${escHtml(m0.color)};"></span>` : "";
+        const turnTag = w.turns_count > 0 ? `<span class="flow-count">${fmtInt(w.turns_count)} 轮</span>` : "";
+        return `<span class="model-flow-pill" title="${escHtml(flow)}">${dot}<span>${escHtml(flow)}</span>${turnTag}</span>`;
+      }
+
+      function renderWinModelCardRows(items) {
+        return (items || []).map((m) => {
+          const inAll = Number(m.in || 0) + Number(m.cache_read || 0) + Number(m.cache_write || 0);
+          const hitStr = inAll > 0 ? `${Number(m.cache_hit_rate || 0).toFixed(1)}%` : "-";
+          const tpsPart = m.avg_tps ? ` · ${Number(m.avg_tps).toFixed(0)} tok/s` : "";
+          const durPart = m.stream_sec > 0 ? ` · ${Number(m.stream_sec).toFixed(1)}s` : "";
+          return `
+            <div class="wd-model-card">
+              <div class="wd-model-top">
+                <span style="display:inline-flex;align-items:center;gap:6px;"><span class="dot" style="background:${escHtml(m.color)};"></span><span>${escHtml(m.model)}</span></span>
+                <span style="font-family:var(--mono);font-size:11px;color:#34d399;">${fmtMoney(m.cost_usd, 2)} <span style="color:var(--text-2);font-weight:500;">· ${fmtInt(m.calls)} 步</span></span>
+              </div>
+              <div class="wd-model-meta">In ${fmtCompactTok(inAll)} (缓存 ${hitStr}) · Out ${fmtCompactTok(m.out)}${tpsPart}${durPart}</div>
+            </div>`;
+        }).join("");
+      }
+
+      function renderWinTooltipHtml(w) {
+        const mb = w.model_breakdown || [];
+        const flow = w.model_flow || (w.models || []).join(" → ") || "-";
+        const inAll = Number(w.in || 0) + Number(w.cache_read || 0) + Number(w.cache_write || 0);
+        const hitRate = inAll > 0 ? ((Number(w.cache_read || 0) / inAll) * 100).toFixed(1) : "0.0";
+        const saved = Math.max(0, Number(w.no_cache_usd || 0) - Number(w.cost_usd || 0));
+        const respOut = Math.max(0, Number(w.out || 0) - Number(w.think || 0));
+        const tpsLine = w.avg_tps || w.stream_sec > 0
+          ? `<div class="wt-kv"><span>输出速度与流式耗时</span><span>${w.avg_tps ? `${Number(w.avg_tps).toFixed(1)} tok/s` : "-"}${w.stream_sec > 0 ? ` · 流式 ${Number(w.stream_sec).toFixed(1)}s` : ""}</span></div>`
+          : "";
+        const mRows = mb.map((m) => {
+          const mInAll = Number(m.in || 0) + Number(m.cache_read || 0) + Number(m.cache_write || 0);
+          const mHit = mInAll > 0 ? `${Number(m.cache_hit_rate || 0).toFixed(1)}%` : "-";
+          const mTps = m.avg_tps ? ` · ${Number(m.avg_tps).toFixed(0)} tok/s` : "";
+          const mDur = m.stream_sec > 0 ? ` · ${Number(m.stream_sec).toFixed(1)}s` : "";
+          return `
+            <div class="wt-m-row">
+              <div class="wt-m-top">
+                <span style="display:inline-flex;align-items:center;gap:6px;"><span class="dot" style="background:${escHtml(m.color)};"></span><span>${escHtml(m.model)}</span></span>
+                <span style="font-family:var(--mono);font-size:11px;color:var(--text-2);"><b style="color:#34d399;">${fmtMoney(m.cost_usd, 2)}</b> · ${fmtInt(m.calls)} 步</span>
+              </div>
+              <div class="wt-m-sub">In ${fmtCompactTok(mInAll)} (缓存 ${mHit}) · Out ${fmtCompactTok(m.out)}${mTps}${mDur}</div>
+            </div>`;
+        }).join("");
+        const modelSec = mb.length > 0
+          ? `<div class="wt-sec"><div class="wd-sec-lbl">分模型明细</div>${mRows}</div>`
+          : "";
+        return `
+          <div class="wt-hdr">
+            <span class="wt-title" title="${escHtml(flow)}">${escHtml(flow)}</span>
+            <span class="wd-pills">
+              <span class="wd-pill cost">${fmtMoney2(w.cost_usd)}</span>
+              <span class="wd-pill">${fmtInt(w.calls)} 步</span>
+            </span>
+          </div>
+          <div class="wt-kv-list">
+            <div class="wt-kv"><span>会话费用</span><span>${fmtMoney2(w.cost_usd)} (输入 ${fmtMoney(w.cost_in, 2)} + 缓存 ${fmtMoney(w.cost_cache_read, 2)} + 输出 ${fmtMoney(w.cost_out, 2)}) · 省 ${fmtMoney2(saved)}</span></div>
+            <div class="wt-kv"><span>累计输出</span><span>${fmtInt(w.out)} (思考 ${fmtInt(w.think)} + 正文/工具 ${fmtInt(respOut)})</span></div>
+            <div class="wt-kv"><span>累计输入</span><span>新增 ${fmtInt(w.in)} + 读缓存 ${fmtInt(w.cache_read)} (命中率 ${hitRate}%)</span></div>
+            ${tpsLine}
+          </div>
+          ${modelSec}`;
+      }
+
+      function renderWinDetailHtml(w) {
+        const mb = w.model_breakdown || [];
+        const turns = w.turns || [];
+        const flow = w.model_flow || (w.models || []).join(" → ") || "-";
+        const inAll = Number(w.in || 0) + Number(w.cache_read || 0) + Number(w.cache_write || 0);
+        const hitRate = inAll > 0 ? ((Number(w.cache_read || 0) / inAll) * 100).toFixed(1) : "0.0";
+        const saved = Math.max(0, Number(w.no_cache_usd || 0) - Number(w.cost_usd || 0));
+        const respOut = Math.max(0, Number(w.out || 0) - Number(w.think || 0));
+        const turnsHtml = turns.length > 0
+          ? `
+            <div class="wd-sec-lbl">轮次模型明细 (共 ${fmtInt(w.turns_count || turns.length)} 轮${w.turns_count > turns.length ? `，展示含多模型切换在内的最近 ${turns.length} 轮` : ""})</div>
+            <div class="wd-turns-list">
+              ${turns.map((t) => {
+                const subModels = t.multi_model && (t.models || []).length > 1
+                  ? t.models.map((tm) => {
+                      const tmIn = Number(tm.in || 0) + Number(tm.cache_read || 0) + Number(tm.cache_write || 0);
+                      const tmHit = tmIn > 0 ? `${Number(tm.cache_hit_rate || 0).toFixed(1)}%` : "-";
+                      const tmTps = tm.avg_tps ? ` · ${Number(tm.avg_tps).toFixed(0)} tok/s` : "";
+                      const tmDur = tm.stream_sec > 0 ? ` · ${Number(tm.stream_sec).toFixed(1)}s` : "";
+                      return `<span><b style="color:var(--text-0);">${escHtml(tm.model)}</b> (${fmtInt(tm.calls)} 步, ${fmtMoney(tm.cost_usd, 2)}, In ${fmtCompactTok(tmIn)} 缓存 ${tmHit}, Out ${fmtCompactTok(tm.out)}${tmTps}${tmDur})</span>`;
+                    }).join("")
+                  : "";
+                return `
+                  <div class="wd-turn-item${t.multi_model ? " multi" : ""}">
+                    <div class="wd-turn-top">
+                      <span style="font-weight:700;color:${t.multi_model ? "#bae6fd" : "var(--text-0)"};">第 ${t.turn_idx} 轮 · ${escHtml(t.model_flow || "-")}</span>
+                      <span class="wd-pills">
+                        <span class="wd-pill cost">${fmtMoney(t.cost_usd, 2)}</span>
+                        <span class="wd-pill">${fmtInt(t.calls)} 步 · 缓存 ${Number(t.cache_hit_rate || 0).toFixed(1)}% · Out ${fmtCompactTok(t.out)}</span>
+                      </span>
+                    </div>
+                    ${subModels ? `<div class="wd-turn-sub">${subModels}</div>` : ""}
+                  </div>`;
+              }).join("")}
+            </div>`
+          : "";
+        return `
+          <div class="win-detail-panel">
+            <div class="wd-head">
+              <div class="wd-title">${escHtml(flow)} <span class="sub-num">(${escHtml(w.title)})</span></div>
+              <div class="wd-pills">
+                <span class="wd-pill cost">${fmtMoney2(w.cost_usd)} · 省 ${fmtMoney2(saved)}</span>
+                <span class="wd-pill">${fmtInt(w.calls)} 步</span>
+                ${w.turns_count > 0 ? `<span class="wd-pill">${fmtInt(w.turns_count)} 轮</span>` : ""}
+              </div>
+            </div>
+            <div class="wd-summary-grid">
+              <div class="wd-kv"><span>费用拆分 (输入/缓存/输出)</span><b>${fmtMoney(w.cost_in, 2)} / ${fmtMoney(w.cost_cache_read, 2)} / ${fmtMoney(w.cost_out, 2)}</b></div>
+              <div class="wd-kv"><span>累计输入 (新增 / 读缓存)</span><b>${fmtCompactTok(w.in)} / ${fmtCompactTok(w.cache_read)} (${hitRate}%)</b></div>
+              <div class="wd-kv"><span>累计输出 (思考 / 正文工具)</span><b>${fmtCompactTok(w.think)} / ${fmtCompactTok(respOut)}</b></div>
+              <div class="wd-kv"><span>速度与流式耗时</span><b>${w.avg_tps ? `${Number(w.avg_tps).toFixed(1)} tok/s` : "-"} · ${Number(w.stream_sec || 0).toFixed(1)}s</b></div>
+            </div>
+            ${mb.length > 0 ? `<div class="wd-sec-lbl">会话分模型明细</div><div class="wd-models-grid">${renderWinModelCardRows(mb)}</div>` : ""}
+            ${turnsHtml}
+          </div>`;
+      }
+
       function renderBottomTabs() {
         const d = state.data;
         const calls = (d && d.recent_calls) || [];
@@ -1420,7 +1625,7 @@
           ? calls.filter((c) => `${c.window} ${c.model} ${c.source} ${c.source_label}`.toLowerCase().includes(q))
           : calls;
         const fWins = q
-          ? wins.filter((w) => `${w.title} ${w.source} ${w.source_label} ${(w.models || []).join(" ")}`.toLowerCase().includes(q))
+          ? wins.filter((w) => `${w.title} ${w.source} ${w.source_label} ${w.model_flow || ""} ${(w.models || []).join(" ")}`.toLowerCase().includes(q))
           : wins;
         const fTools = q
           ? tools.filter((t) => `${t.source} ${t.label}`.toLowerCase().includes(q))
@@ -1454,22 +1659,62 @@
         calls.forEach((c) => state.seenCallKeys.add(`${c.source}|${c.ts}|${c.model}|${c.total}|${c.window}`));
 
         const winBody = $("windowsBody");
+        const wtt = $("winTooltip");
+        if (wtt) wtt.style.display = "none";
         if (!fWins.length) {
           winBody.innerHTML = `<tr><td colspan="10" class="empty-state">暂无匹配会话窗口</td></tr>`;
         } else {
-          winBody.innerHTML = fWins.map((w, idx) => `
-            <tr>
-              <td>${idx + 1}</td>
-              <td class="left"><div class="window-title-cell" title="${escHtml(w.title)}">${renderSourceBadge(w.source_label, w.source_color)}${escHtml(w.title)}</div></td>
-              <td class="left"><div class="model-tags">${(w.models || []).map((m) => `<span class="m-tag">${escHtml(m)}</span>`).join("")}</div></td>
-              <td>${fmtInt(w.calls)} <span class="sub-num">图 ${fmtInt(w.imgs)}</span></td>
-              <td>${fmtInt(w.in)}</td>
-              <td>${fmtInt(w.cache_read)}</td>
-              <td>${fmtInt(w.out)}</td>
-              <td><b>${fmtInt(w.total)}</b></td>
-              <td class="cost-hi">${fmtMoney2(w.cost_usd)}</td>
-              <td>${escHtml(w.last_time || "-")}</td>
-            </tr>`).join("");
+          const winByKey = new Map();
+          winBody.innerHTML = fWins.map((w, idx) => {
+            const wk = winKey(w);
+            winByKey.set(wk, w);
+            const isOpen = state.expandedWinKeys.has(wk);
+            return `
+              <tr class="win-row${isOpen ? " expanded" : ""}" data-wkey="${escHtml(wk)}">
+                <td>${idx + 1}</td>
+                <td class="left"><div class="window-title-cell" title="${escHtml(w.title)}"><span class="win-chevron">▶</span>${renderSourceBadge(w.source_label, w.source_color)}<span style="overflow:hidden;text-overflow:ellipsis;">${escHtml(w.title)}</span></div></td>
+                <td class="left"><div class="model-tags">${renderWinModelPill(w)}</div></td>
+                <td>${fmtInt(w.calls)} <span class="sub-num">图 ${fmtInt(w.imgs)}</span></td>
+                <td>${fmtInt(w.in)}</td>
+                <td>${fmtInt(w.cache_read)}</td>
+                <td>${fmtInt(w.out)}</td>
+                <td><b>${fmtInt(w.total)}</b></td>
+                <td class="cost-hi">${fmtMoney2(w.cost_usd)}</td>
+                <td>${escHtml(w.last_time || "-")}</td>
+              </tr>` + (isOpen ? `<tr class="win-detail-row"><td colspan="10">${renderWinDetailHtml(w)}</td></tr>` : "");
+          }).join("");
+
+          winBody.querySelectorAll("tr.win-row").forEach((tr) => {
+            const wk = tr.dataset.wkey;
+            const w = winByKey.get(wk);
+            if (!w) return;
+            tr.addEventListener("click", () => {
+              if (state.expandedWinKeys.has(wk)) {
+                state.expandedWinKeys.delete(wk);
+              } else {
+                state.expandedWinKeys.add(wk);
+              }
+              renderBottomTabs();
+            });
+            tr.addEventListener("mousemove", (ev) => {
+              if (!wtt) return;
+              if (wtt.dataset.wkey !== wk) {
+                wtt.dataset.wkey = wk;
+                wtt.innerHTML = renderWinTooltipHtml(w);
+              }
+              wtt.style.display = "block";
+              const left = Math.min(window.innerWidth - 425, ev.clientX + 16);
+              const top = Math.min(window.innerHeight - wtt.offsetHeight - 12, Math.max(12, ev.clientY - 24));
+              wtt.style.left = `${Math.max(12, left)}px`;
+              wtt.style.top = `${Math.max(12, top)}px`;
+            });
+            tr.addEventListener("mouseleave", () => {
+              if (wtt) {
+                wtt.style.display = "none";
+                delete wtt.dataset.wkey;
+              }
+            });
+          });
         }
 
         const toolsBody = $("toolsBody");
