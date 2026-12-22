@@ -584,7 +584,7 @@ impl TelemetryEngine {
                 .map(|m| m.title.clone())
                 .filter(|t| !t.is_empty())
                 .or_else(|| meta_opt.map(|m| m.title.clone()).filter(|t| !t.is_empty()))
-                .unwrap_or_else(|| rid.chars().take(8).collect());
+                .unwrap_or_else(|| short_session_fallback(&rid));
 
             let win = by_root
                 .entry((&r.source, rid.clone()))
@@ -1011,7 +1011,7 @@ impl TelemetryEngine {
                     .map(|m| m.title.clone())
                     .filter(|t| !t.is_empty())
                     .or_else(|| meta_opt.map(|m| m.title.clone()).filter(|t| !t.is_empty()))
-                    .unwrap_or_else(|| r.session_id.chars().take(8).collect());
+                    .unwrap_or_else(|| short_session_fallback(&r.session_id));
                 if !pid.is_empty() {
                     if let Some(aname) = meta_opt.map(|m| m.agent_name.as_str()).filter(|s| !s.is_empty()) {
                         rtitle = format!("{rtitle} [{aname}]");
@@ -1489,6 +1489,14 @@ fn csv_escape(s: &str) -> String {
     }
 }
 
+fn short_session_fallback(id: &str) -> String {
+    let stripped = id
+        .strip_prefix("session-")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(id);
+    stripped.chars().take(8).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1784,5 +1792,15 @@ mod tests {
         assert!(w.turns[0].multi_model);
         assert_eq!(w.turns[0].model_flow, "Orchestrator (Neon) → Gemini Helium");
         assert_eq!(w.turns[0].models.len(), 2);
+    }
+
+    #[test]
+    fn short_session_fallback_strips_session_prefix() {
+        assert_eq!(
+            super::short_session_fallback("session-bfb06c38-ceca-48c9-93a8-eccc731e18db"),
+            "bfb06c38"
+        );
+        assert_eq!(super::short_session_fallback("abc123456789"), "abc12345");
+        assert_eq!(super::short_session_fallback("session-"), "session-");
     }
 }
