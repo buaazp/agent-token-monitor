@@ -152,13 +152,44 @@ fn nearest_step_ts(sorted_steps: &[(i64, i64)], target_idx: i64) -> i64 {
     }
 }
 
-fn open_ro_sqlite(path: &Path) -> rusqlite::Result<Connection> {
+pub(crate) fn sqlite_ro_uri(path: &Path) -> String {
     let raw = path.to_string_lossy();
-    let encoded = raw
+    let mut normalized = if let Some(rest) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\\?\unc\"))
+    {
+        format!("//{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    };
+
+    let bytes = normalized.as_bytes();
+    let looks_windows_path = cfg!(target_os = "windows")
+        || normalized.starts_with(r"\\")
+        || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\');
+    if looks_windows_path {
+        normalized = normalized.replace('\\', "/");
+    }
+
+    let encoded = normalized
         .replace('%', "%25")
         .replace('?', "%3F")
         .replace('#', "%23");
-    let uri = format!("file:{encoded}?mode=ro");
+
+    let eb = encoded.as_bytes();
+    if encoded.starts_with("//") {
+        format!("file:{encoded}?mode=ro")
+    } else if eb.len() >= 3 && eb[0].is_ascii_alphabetic() && eb[1] == b':' && eb[2] == b'/' {
+        format!("file:/{encoded}?mode=ro")
+    } else {
+        format!("file:{encoded}?mode=ro")
+    }
+}
+
+fn open_ro_sqlite(path: &Path) -> rusqlite::Result<Connection> {
+    let uri = sqlite_ro_uri(path);
     let flags =
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(uri, flags)?;
@@ -617,5 +648,25 @@ mod tests {
             assert_eq!(rec.model, "Gemini Helium (Orchestrator)");
             assert_eq!(rec.turn_idx, Some(1));
         }
+    }
+
+    #[test]
+    fn sqlite_ro_uri_handles_unix_windows_verbatim_and_unc() {
+        assert_eq!(
+            sqlite_ro_uri(Path::new("/tmp/a#b?c%20.db")),
+            "file:/tmp/a%23b%3Fc%2520.db?mode=ro"
+        );
+        assert_eq!(
+            sqlite_ro_uri(Path::new(r"C:\Users\name\a#b?c%20.db")),
+            "file:/C:/Users/name/a%23b%3Fc%2520.db?mode=ro"
+        );
+        assert_eq!(
+            sqlite_ro_uri(Path::new(r"\\?\D:\Data\test.db")),
+            "file:/D:/Data/test.db?mode=ro"
+        );
+        assert_eq!(
+            sqlite_ro_uri(Path::new(r"\\?\UNC\nas\share\conv.db")),
+            "file://nas/share/conv.db?mode=ro"
+        );
     }
 }

@@ -49,16 +49,18 @@
 
 ## 支持的本地 Agent 数据源
 
+支持自动跟踪符号链接与 Windows NTFS 目录联接（`mklink /J` / `mklink /D`）。
+
 | 来源标识 (`source`) | Agent / 工具 | 自动扫描的本地路径与格式 |
 | --- | --- | --- |
 | `antigravity` | Antigravity Desktop / IDE | `~/.gemini/antigravity`、`~/.gemini/antigravity-ide`（`conversations/*.db` SQLite WAL Protobuf + `brain/*/transcript.jsonl`） |
-| `antigravity-cli` | `agy` CLI / ACP / Orca | `~/.gemini/antigravity-cli`、`~/.gemini/antigravity-acp`、Orca `agy-sessions/*`（`*.db` + `transcript.jsonl`） |
+| `antigravity-cli` | `agy` CLI / ACP / Orca | `~/.gemini/antigravity-cli`、`~/.gemini/antigravity-acp`、Orca `agy-sessions/*`（macOS `~/Library/Application Support`、Windows `%APPDATA%` / `%LOCALAPPDATA%`） |
 | `codex` | OpenAI Codex CLI / App | `~/.codex/sessions`、`~/.codex/archived_sessions`（`*.jsonl`、`*.jsonl.zst`，基于 `response_id` 跨归档去重） |
 | `claude-code` | Claude Code | `~/.claude/projects/**/*.jsonl`（流式分片按 `requestId` 去重 + 统计 `cache_creation_input_tokens`） |
-| `cowork-3p` | Claude Cowork-3p | `~/Library/Application Support/Claude-3p/local-agent-mode-sessions/**/.claude/projects/**/*.jsonl` |
+| `cowork-3p` | Claude Cowork-3p | macOS `~/Library/Application Support/Claude{,-3p}/local-agent-mode-sessions`；Linux `~/.config/Claude{,-3p}/local-agent-mode-sessions`；Windows `%APPDATA%` / `%LOCALAPPDATA%` 与 MSIX `Packages\Claude_*\LocalCache\{Roaming,Local}\Claude{,-3p}\local-agent-mode-sessions` |
 | `deepseek-harness` | DeepSeek Harness (`dsh`) | `~/.dsh/sessions/**/session*.jsonl(.zstd/.zst)` |
-| `trae-cli` | Trae CLI / Coco | `~/Library/Caches/coco/sessions/*/traces.jsonl`、`~/.trae/sessions/**/*.jsonl` |
-| `opencode` | OpenCode | `~/.local/share/opencode/storage/message/**/*.json` |
+| `trae-cli` | Trae CLI / Coco | macOS `~/Library/Caches/coco/sessions`、`~/Library/Application Support/Trae/sessions`；Windows `%LOCALAPPDATA%` / `%APPDATA%` 下的 `coco/sessions`、`Trae/sessions`、`Trae CN/sessions`；以及 `~/.trae/sessions`、`~/.coco/sessions` |
+| `opencode` | OpenCode | `$XDG_DATA_HOME/opencode/storage/message`、`~/.local/share/opencode/storage/message`；Windows 另扫描 `%LOCALAPPDATA%` / `%APPDATA%\opencode\storage\message` |
 | `gemini-cli` | Gemini CLI | `~/.gemini/tmp/**/chats/session-*.json` |
 
 ---
@@ -136,12 +138,41 @@ chmod +x build.sh
 }
 ```
 
+### 自定义扫描目录（`sources.json`）
+
+如果为了节省 `C:` 盘或系统盘空间将任意 Agent 的 session / 数据库目录手动迁移到了其他盘符（且未创建 Junction / 符号链接），可创建 `~/.config/agent-token-monitor/sources.json`（或通过 `ATM_SOURCES_CONFIG` 指定路径），支持 `~` 与 `%ENV%` 展开，并在每次刷新时自动热加载：
+
+```json
+{
+  "codex": ["D:\\ai-data\\codex"],
+  "claude_code": ["D:\\ai-data\\claude\\projects"],
+  "antigravity": ["D:\\ai-data\\antigravity"],
+  "antigravity_cli": ["D:\\ai-data\\antigravity-cli"],
+  "cowork": ["%LOCALAPPDATA%\\Claude-3p\\local-agent-mode-sessions"]
+}
+```
+
+支持的键名：`antigravity`、`antigravity_cli`、`orca`、`codex`、`claude_code`、`cowork`、`dsh`、`trae`、`opencode`、`gemini_cli`（同时兼容连字符及常见别名）。填写根目录（如 `D:\ai-data\codex`）时会自动展开对应的子目录（如 `sessions`、`archived_sessions`）。
+
+运行 `agent-token-monitor scan --verbose` 可查看实际解析出的全部扫描目录及其存在状态（`[OK]` / `[--]`）。
+
 ### 环境变量覆盖扫描目录
 
-- `ANTIGRAVITY_DIR`：覆盖 Antigravity Desktop 根目录（默认 `~/.gemini/antigravity`）
-- `ANTIGRAVITY_CLI_DIR`：覆盖 `agy` CLI 根目录（默认 `~/.gemini/antigravity-cli`）
-- `ORCA_AGY_SESSIONS_DIR`：覆盖 Orca `agy-sessions` 父目录（支持 `:` 分隔多目录）
-- `ANTIGRAVITY_EXTRA_DIRS`：额外补充 Antigravity / `agy` 根目录（支持 `:` 分隔多目录）
+（多目录在 Unix 使用 `:` 分隔，在 Windows 使用 `;` 分隔）
+
+- `ANTIGRAVITY_DIR` / `ANTIGRAVITY_APP_DATA_DIR`：补充/覆盖 Antigravity Desktop 根目录（默认 `~/.gemini/antigravity`）
+- `ANTIGRAVITY_CLI_DIR`：补充/覆盖 `agy` CLI 根目录（默认 `~/.gemini/antigravity-cli`）
+- `ANTIGRAVITY_GEMINI_DIR`：补充共享 `.gemini` 根目录（自动展开 `antigravity`、`antigravity-cli`、`tmp` 等）
+- `ANTIGRAVITY_EXTRA_DIRS`：额外补充 Antigravity / `agy` 根目录
+- `ORCA_AGY_SESSIONS_DIR`：补充 Orca `agy-sessions` 父目录
+- `CODEX_HOME`：补充 Codex 根目录（自动展开 `sessions`、`archived_sessions`）
+- `CLAUDE_CONFIG_DIR`：补充 Claude Code 根目录（自动展开 `projects`）
+- `COWORK_SESSIONS_DIR` / `CLAUDE_DESKTOP_DIR`：补充 Cowork-3p / Claude Desktop 目录
+- `DSH_HOME` / `DSH_SESSIONS_DIR`：补充 DeepSeek Harness 目录
+- `TRAE_HOME` / `COCO_HOME` / `TRAE_SESSIONS_DIR`：补充 Trae / Coco 目录
+- `OPENCODE_DATA_DIR`：补充 OpenCode 数据目录
+- `GEMINI_CLI_HOME` / `GEMINI_HOME`：补充 Gemini CLI 目录
+- `ATM_SOURCES_CONFIG`：指定自定义 `sources.json` 文件路径
 
 ---
 

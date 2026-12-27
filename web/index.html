@@ -1911,7 +1911,7 @@
         });
 
         $("btnSnapshot").addEventListener("click", () => {
-          if (window.webkit?.messageHandlers?.agentTokenMonitor) {
+          if (window.webkit?.messageHandlers?.agentTokenMonitor && !window.__atmUseBrowserSnapshot) {
             window.webkit.messageHandlers.agentTokenMonitor.postMessage({ action: "saveSnapshot" });
           } else {
             renderBrowserFallbackPng();

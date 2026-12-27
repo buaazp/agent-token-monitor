@@ -1,0 +1,188 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag override for dry-run builds (e.g. v0.1.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos:
+    name: Build macOS (Universal DMG + CLI)
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (arm64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked --lib --bin agent-token-monitor
+
+      - name: Resolve version and tag
+        id: meta
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build and package macOS universal DMG and CLI tarball
+        run: |
+          chmod +x scripts/package-macos.sh
+          ./scripts/package-macos.sh \
+            --version "${{ steps.meta.outputs.version }}" \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --out-dir dist \
+            --universal
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64 Setup + Portable)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Ensure Windows icon assets exist
+        shell: pwsh
+        run: |
+          if (!(Test-Path "windows/app.ico") -or !(Test-Path "windows/icon_64.rgba")) {
+            python windows/gen_icon.py
+          }
+
+      - name: Run unit tests
+        run: cargo test --locked --lib --bin agent-token-monitor
+
+      - name: Resolve version and tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $version = $tag -replace '^v', ''
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build CLI and Desktop binaries (release)
+        run: |
+          cargo build --release --locked --bin agent-token-monitor
+          cargo build --release --locked --features desktop --bin AgentTokenMonitor
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $stage = Join-Path $env:RUNNER_TEMP "atm-win-portable"
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/AgentTokenMonitor.exe" $stage
+          Copy-Item "target/release/agent-token-monitor.exe" $stage
+          Copy-Item "README.md", "LICENSE" $stage
+          $zipPath = "dist/AgentTokenMonitor-$tag-windows-x64-portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (!(Test-Path $iscc)) {
+            throw "Inno Setup 6 (ISCC.exe) not found"
+          }
+          $version = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          & $iscc "/DMyAppVersion=$version" "/DMyTag=$tag" "/DBuildDir=..\target\release" "windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Agent Token Monitor ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: release-assets/*
+          body: |
+            ## 下载安装包
+
+            | 平台 | 安装包 | 说明 |
+            | --- | --- | --- |
+            | **macOS (Apple Silicon & Intel)** | `AgentTokenMonitor-${{ github.ref_name }}-macos-universal.dmg` | 原生桌面 + 状态栏应用（Universal） |
+            | **macOS CLI** | `agent-token-monitor-${{ github.ref_name }}-macos-universal-cli.tar.gz` | 独立命令行工具（Universal） |
+            | **Windows x64 安装包** | `AgentTokenMonitor-${{ github.ref_name }}-windows-x64-setup.exe` | Inno Setup 安装器（桌面 + 系统托盘 + CLI） |
+            | **Windows x64 便携版** | `AgentTokenMonitor-${{ github.ref_name }}-windows-x64-portable.zip` | 解压即用（静态链接 WebView2Loader） |
+
+            校验文件：`SHA256SUMS.txt`
+
+            ### macOS 首次打开提示
+            安装包采用 ad-hoc 本地签名（未进行 Apple 公证）。若提示“无法验证开发者”或“已损坏”，请执行：
+            ```bash
+            xattr -dr com.apple.quarantine /Applications/AgentTokenMonitor.app
+            ```

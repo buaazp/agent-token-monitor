@@ -14,7 +14,7 @@ pub fn discover(cfg: &DiscoveryConfig, seen_files: &mut HashSet<String>) -> Vec<
         if !dir.is_dir() {
             continue;
         }
-        for entry in WalkDir::new(dir).into_iter().flatten() {
+        for entry in WalkDir::new(dir).follow_links(true).into_iter().flatten() {
             let p = entry.path();
             if !p.is_file() {
                 continue;

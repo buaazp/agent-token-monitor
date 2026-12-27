@@ -49,16 +49,18 @@ A local, read-only telemetry engine built in **Rust** (`axum` + `rayon` + `rusql
 
 ## Supported Local Agent Sources
 
+Automatically follows symlinks and Windows NTFS directory junctions (`mklink /J` / `mklink /D`).
+
 | Source ID | Agent / Tool | Discovered Local Paths & Formats |
 | --- | --- | --- |
 | `antigravity` | Antigravity Desktop / IDE | `~/.gemini/antigravity`, `~/.gemini/antigravity-ide` (`conversations/*.db` WAL Protobuf + `brain/*/transcript.jsonl`) |
-| `antigravity-cli` | `agy` CLI / ACP / Orca | `~/.gemini/antigravity-cli`, `~/.gemini/antigravity-acp`, Orca `agy-sessions/*` (`*.db` + `transcript.jsonl`) |
+| `antigravity-cli` | `agy` CLI / ACP / Orca | `~/.gemini/antigravity-cli`, `~/.gemini/antigravity-acp`, Orca `agy-sessions/*` (macOS `~/Library/Application Support`, Windows `%APPDATA%` / `%LOCALAPPDATA%`) |
 | `codex` | OpenAI Codex CLI / App | `~/.codex/sessions`, `~/.codex/archived_sessions` (`*.jsonl`, `*.jsonl.zst` with cross-archive `response_id` dedup) |
 | `claude-code` | Claude Code | `~/.claude/projects/**/*.jsonl` (streaming chunk dedup by `requestId` + `cache_creation_input_tokens`) |
-| `cowork-3p` | Claude Cowork-3p | `~/Library/Application Support/Claude-3p/local-agent-mode-sessions/**/.claude/projects/**/*.jsonl` |
+| `cowork-3p` | Claude Cowork-3p | macOS `~/Library/Application Support/Claude{,-3p}/local-agent-mode-sessions`; Linux `~/.config/Claude{,-3p}/local-agent-mode-sessions`; Windows `%APPDATA%` / `%LOCALAPPDATA%` and MSIX `Packages\Claude_*\LocalCache\{Roaming,Local}\Claude{,-3p}\local-agent-mode-sessions` |
 | `deepseek-harness` | DeepSeek Harness (`dsh`) | `~/.dsh/sessions/**/session*.jsonl(.zstd/.zst)` |
-| `trae-cli` | Trae CLI / Coco | `~/Library/Caches/coco/sessions/*/traces.jsonl`, `~/.trae/sessions/**/*.jsonl` |
-| `opencode` | OpenCode | `~/.local/share/opencode/storage/message/**/*.json` |
+| `trae-cli` | Trae CLI / Coco | macOS `~/Library/Caches/coco/sessions`, `~/Library/Application Support/Trae/sessions`; Windows `%LOCALAPPDATA%` / `%APPDATA%` (`coco/sessions`, `Trae/sessions`, `Trae CN/sessions`); plus `~/.trae/sessions`, `~/.coco/sessions` |
+| `opencode` | OpenCode | `$XDG_DATA_HOME/opencode/storage/message`, `~/.local/share/opencode/storage/message`; Windows also checks `%LOCALAPPDATA%` / `%APPDATA%\opencode\storage\message` |
 | `gemini-cli` | Gemini CLI | `~/.gemini/tmp/**/chats/session-*.json` |
 
 ---
@@ -136,12 +138,41 @@ Create `~/.config/agent-token-monitor/pricing.json` (USD per 1M tokens, hot-relo
 }
 ```
 
+### Custom Scan Directories (`sources.json`)
+
+If you relocated any agent's session or database directory to another drive without a junction/symlink, create `~/.config/agent-token-monitor/sources.json` (or point `ATM_SOURCES_CONFIG` at a custom path). Supports `~` and `%ENV%` expansion and hot-reloads on every refresh:
+
+```json
+{
+  "codex": ["D:\\ai-data\\codex"],
+  "claude_code": ["D:\\ai-data\\claude\\projects"],
+  "antigravity": ["D:\\ai-data\\antigravity"],
+  "antigravity_cli": ["D:\\ai-data\\antigravity-cli"],
+  "cowork": ["%LOCALAPPDATA%\\Claude-3p\\local-agent-mode-sessions"]
+}
+```
+
+Supported keys: `antigravity`, `antigravity_cli`, `orca`, `codex`, `claude_code`, `cowork`, `dsh`, `trae`, `opencode`, `gemini_cli` (hyphenated names and common aliases are also accepted). Root paths automatically expand to canonical subdirectories (e.g. `sessions`, `archived_sessions`).
+
+Run `agent-token-monitor scan --verbose` to inspect every resolved scan directory and whether it exists (`[OK]` / `[--]`).
+
 ### Environment Variables
 
-- `ANTIGRAVITY_DIR`: Override Desktop Antigravity root (default `~/.gemini/antigravity`)
-- `ANTIGRAVITY_CLI_DIR`: Override `agy` CLI root (default `~/.gemini/antigravity-cli`)
-- `ORCA_AGY_SESSIONS_DIR`: Override Orca `agy-sessions` parent directory (`:`-separated)
-- `ANTIGRAVITY_EXTRA_DIRS`: Extra Antigravity/`agy` directories (`:`-separated)
+(Use `:` on Unix and `;` on Windows for multi-path lists.)
+
+- `ANTIGRAVITY_DIR` / `ANTIGRAVITY_APP_DATA_DIR`: Add/override Antigravity Desktop root (default `~/.gemini/antigravity`)
+- `ANTIGRAVITY_CLI_DIR`: Add/override `agy` CLI root (default `~/.gemini/antigravity-cli`)
+- `ANTIGRAVITY_GEMINI_DIR`: Add shared `.gemini` root (expands `antigravity`, `antigravity-cli`, `tmp`, etc.)
+- `ANTIGRAVITY_EXTRA_DIRS`: Extra Antigravity/`agy` directories
+- `ORCA_AGY_SESSIONS_DIR`: Add Orca `agy-sessions` parent directory
+- `CODEX_HOME`: Add Codex root (expands `sessions`, `archived_sessions`)
+- `CLAUDE_CONFIG_DIR`: Add Claude Code root (expands `projects`)
+- `COWORK_SESSIONS_DIR` / `CLAUDE_DESKTOP_DIR`: Add Cowork-3p / Claude Desktop directories
+- `DSH_HOME` / `DSH_SESSIONS_DIR`: Add DeepSeek Harness directories
+- `TRAE_HOME` / `COCO_HOME` / `TRAE_SESSIONS_DIR`: Add Trae / Coco directories
+- `OPENCODE_DATA_DIR`: Add OpenCode data directory
+- `GEMINI_CLI_HOME` / `GEMINI_HOME`: Add Gemini CLI directories
+- `ATM_SOURCES_CONFIG`: Override `sources.json` path
 
 ---
 

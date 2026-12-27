@@ -1,17 +1,9 @@
-mod adapters;
-mod cache;
-mod engine;
-mod fx;
-mod model;
-mod pricing;
-mod protobuf;
-mod server;
-
-use adapters::{home_dir, DiscoveryConfig};
+use agent_token_monitor::adapters::DiscoveryConfig;
+use agent_token_monitor::default_paths;
+use agent_token_monitor::engine::TelemetryEngine;
+use agent_token_monitor::{fx, pricing, server};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use engine::TelemetryEngine;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser)]
@@ -40,42 +32,24 @@ enum Commands {
         json: bool,
     },
     /// Run a scan across all local agent directories and show timing
-    Scan,
+    Scan {
+        /// Print all resolved scan directories and sources.json status
+        #[arg(short, long)]
+        verbose: bool,
+    },
     /// Fetch latest public model prices from OpenRouter into local cache
     PricingSync,
     /// Fetch latest USD->CNY exchange rate into local cache
     FxSync,
 }
 
-fn default_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf) {
-    let home = home_dir();
-    let cache_dir = std::env::var("XDG_CACHE_HOME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".cache"))
-        .join("agent-token-monitor");
-    let cfg_dir = std::env::var("XDG_CONFIG_HOME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"))
-        .join("agent-token-monitor");
-
-    (
-        cache_dir.join("scan_cache.db"),
-        cfg_dir.join("pricing.json"),
-        cache_dir.join("openrouter_pricing.json"),
-        cache_dir.join("fx_rates.json"),
-    )
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let (cache_db, pricing_override, or_cache, fx_cache) = default_paths();
+    let discovery_cfg = DiscoveryConfig::default_for_home();
     let engine = Arc::new(TelemetryEngine::new(
-        DiscoveryConfig::default_for_home(),
+        discovery_cfg.clone(),
         Some(&cache_db),
         pricing_override,
         or_cache,
@@ -89,7 +63,26 @@ async fn main() -> Result<()> {
         Commands::Serve { host, port } => {
             server::run_server(engine, &host, port).await?;
         }
-        Commands::Scan => {
+        Commands::Scan { verbose } => {
+            if verbose {
+                if let Some(ref cfg_path) = discovery_cfg.sources_config_path {
+                    let status = if cfg_path.is_file() { "found" } else { "not found" };
+                    println!("sources.json: {} ({})", cfg_path.display(), status);
+                }
+                println!("Resolved scan roots:");
+                for (label, dirs) in discovery_cfg.resolved().summary_roots() {
+                    println!("  [{label}]");
+                    if dirs.is_empty() {
+                        println!("    [--] (none)");
+                    } else {
+                        for d in dirs {
+                            let mark = if d.is_dir() { "OK" } else { "--" };
+                            println!("    [{mark}] {}", d.display());
+                        }
+                    }
+                }
+                println!();
+            }
             let (files, recs, ms) = engine.refresh_snapshot();
             let payload = engine.compute_payload("today", "all", None, None, None, false);
             println!(

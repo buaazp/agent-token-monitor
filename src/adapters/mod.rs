@@ -8,6 +8,7 @@ pub mod trae;
 
 use crate::model::{AdapterKind, FileDescriptor, ParsedFile};
 use chrono::DateTime;
+use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -25,6 +26,37 @@ pub struct DiscoveryConfig {
     pub trae_dirs: Vec<PathBuf>,
     pub opencode_dirs: Vec<PathBuf>,
     pub gemini_cli_dirs: Vec<PathBuf>,
+    pub sources_config_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SourcesOverrideFile {
+    #[serde(default, alias = "antigravity_desktop", alias = "antigravity-desktop")]
+    antigravity: Vec<String>,
+    #[serde(default, alias = "antigravity-cli", alias = "agy")]
+    antigravity_cli: Vec<String>,
+    #[serde(default, alias = "orca_sessions", alias = "orca-sessions")]
+    orca: Vec<String>,
+    #[serde(default)]
+    codex: Vec<String>,
+    #[serde(default, alias = "claude-code", alias = "claude")]
+    claude_code: Vec<String>,
+    #[serde(
+        default,
+        alias = "cowork_3p",
+        alias = "cowork-3p",
+        alias = "claude_desktop",
+        alias = "claude-desktop"
+    )]
+    cowork: Vec<String>,
+    #[serde(default, alias = "deepseek_harness", alias = "deepseek-harness")]
+    dsh: Vec<String>,
+    #[serde(default, alias = "trae_cli", alias = "trae-cli", alias = "coco")]
+    trae: Vec<String>,
+    #[serde(default, alias = "open_code", alias = "open-code")]
+    opencode: Vec<String>,
+    #[serde(default, alias = "gemini-cli", alias = "gemini")]
+    gemini_cli: Vec<String>,
 }
 
 impl DiscoveryConfig {
@@ -41,6 +73,7 @@ impl DiscoveryConfig {
             trae_dirs: Vec::new(),
             opencode_dirs: Vec::new(),
             gemini_cli_dirs: Vec::new(),
+            sources_config_path: None,
         }
     }
 
@@ -48,95 +81,512 @@ impl DiscoveryConfig {
         let home = home_dir();
         let gemini = home.join(".gemini");
 
-        let ag_desktop = std::env::var("ANTIGRAVITY_DIR")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| gemini.join("antigravity"));
-        let ag_cli = std::env::var("ANTIGRAVITY_CLI_DIR")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| gemini.join("antigravity-cli"));
-
-        let mut desktop_dirs = vec![ag_desktop];
+        // Antigravity Desktop / IDE
+        let mut desktop_dirs = Vec::new();
+        for key in ["ANTIGRAVITY_DIR", "ANTIGRAVITY_APP_DATA_DIR"] {
+            for p in env_paths(key, &home) {
+                push_unique(&mut desktop_dirs, p);
+            }
+        }
+        push_unique(&mut desktop_dirs, gemini.join("antigravity"));
         let ide = gemini.join("antigravity-ide");
         if ide.is_dir() {
-            desktop_dirs.push(ide);
+            push_unique(&mut desktop_dirs, ide);
         }
 
-        let mut cli_dirs = vec![ag_cli];
+        // Antigravity CLI / ACP
+        let mut cli_dirs = Vec::new();
+        for p in env_paths("ANTIGRAVITY_CLI_DIR", &home) {
+            push_unique(&mut cli_dirs, p);
+        }
+        push_unique(&mut cli_dirs, gemini.join("antigravity-cli"));
         let acp = gemini.join("antigravity-acp");
         if acp.is_dir() {
-            cli_dirs.push(acp);
+            push_unique(&mut cli_dirs, acp);
         }
-        if let Ok(extra) = std::env::var("ANTIGRAVITY_EXTRA_DIRS") {
-            for p in std::env::split_paths(&extra) {
-                if !p.as_os_str().is_empty() {
-                    cli_dirs.push(p);
+        for p in env_paths("ANTIGRAVITY_EXTRA_DIRS", &home) {
+            push_unique(&mut cli_dirs, p);
+        }
+
+        // Shared Gemini root relocation (e.g. ANTIGRAVITY_GEMINI_DIR)
+        let mut gemini_cli_dirs = Vec::new();
+        for root in env_paths("ANTIGRAVITY_GEMINI_DIR", &home) {
+            push_unique(&mut desktop_dirs, root.join("antigravity"));
+            let g_ide = root.join("antigravity-ide");
+            if g_ide.is_dir() {
+                push_unique(&mut desktop_dirs, g_ide);
+            }
+            push_unique(&mut cli_dirs, root.join("antigravity-cli"));
+            let g_acp = root.join("antigravity-acp");
+            if g_acp.is_dir() {
+                push_unique(&mut cli_dirs, g_acp);
+            }
+            push_unique(&mut gemini_cli_dirs, root.join("tmp"));
+        }
+
+        // Orca agy-sessions
+        let mut orca_parents = Vec::new();
+        for p in env_paths("ORCA_AGY_SESSIONS_DIR", &home) {
+            push_unique(&mut orca_parents, p);
+        }
+        for p in default_orca_parents(&home) {
+            push_unique(&mut orca_parents, p);
+        }
+
+        // Codex CLI / App
+        let mut codex_dirs = Vec::new();
+        for root in env_paths("CODEX_HOME", &home) {
+            push_root_with_subdirs(&mut codex_dirs, root, &["sessions", "archived_sessions"], true);
+        }
+        push_unique(&mut codex_dirs, home.join(".codex/sessions"));
+        push_unique(&mut codex_dirs, home.join(".codex/archived_sessions"));
+
+        // Claude Code
+        let mut claude_dirs = Vec::new();
+        for root in env_paths("CLAUDE_CONFIG_DIR", &home) {
+            push_root_with_subdirs(&mut claude_dirs, root, &["projects"], true);
+        }
+        push_unique(&mut claude_dirs, home.join(".claude/projects"));
+
+        // Cowork-3p / Claude Desktop
+        let mut cowork_dirs = Vec::new();
+        for key in ["COWORK_SESSIONS_DIR", "CLAUDE_DESKTOP_DIR"] {
+            for root in env_paths(key, &home) {
+                push_root_with_subdirs(&mut cowork_dirs, root, &["local-agent-mode-sessions"], true);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            push_unique(
+                &mut cowork_dirs,
+                home.join("Library/Application Support/Claude-3p/local-agent-mode-sessions"),
+            );
+            push_unique(
+                &mut cowork_dirs,
+                home.join("Library/Application Support/Claude/local-agent-mode-sessions"),
+            );
+        }
+        #[cfg(target_os = "linux")]
+        {
+            push_unique(
+                &mut cowork_dirs,
+                home.join(".config/Claude-3p/local-agent-mode-sessions"),
+            );
+            push_unique(
+                &mut cowork_dirs,
+                home.join(".config/Claude/local-agent-mode-sessions"),
+            );
+        }
+        #[cfg(target_os = "windows")]
+        {
+            for k in ["APPDATA", "LOCALAPPDATA"] {
+                if let Ok(base) = std::env::var(k) {
+                    if !base.trim().is_empty() {
+                        let base_p = PathBuf::from(base.trim());
+                        push_unique(
+                            &mut cowork_dirs,
+                            base_p.join("Claude-3p/local-agent-mode-sessions"),
+                        );
+                        push_unique(
+                            &mut cowork_dirs,
+                            base_p.join("Claude/local-agent-mode-sessions"),
+                        );
+                    }
+                }
+            }
+            if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+                let pkgs_dir = PathBuf::from(local_appdata.trim()).join("Packages");
+                if let Ok(entries) = std::fs::read_dir(&pkgs_dir) {
+                    let mut pkgs: Vec<PathBuf> = entries
+                        .flatten()
+                        .filter(|e| {
+                            e.file_name()
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .starts_with("claude_")
+                        })
+                        .map(|e| e.path())
+                        .collect();
+                    pkgs.sort();
+                    for pkg in pkgs {
+                        for rel in [
+                            "LocalCache/Roaming/Claude-3p/local-agent-mode-sessions",
+                            "LocalCache/Roaming/Claude/local-agent-mode-sessions",
+                            "LocalCache/Local/Claude-3p/local-agent-mode-sessions",
+                            "LocalCache/Local/Claude/local-agent-mode-sessions",
+                        ] {
+                            push_unique(&mut cowork_dirs, pkg.join(rel));
+                        }
+                    }
                 }
             }
         }
 
-        let orca_parents = if let Ok(v) = std::env::var("ORCA_AGY_SESSIONS_DIR") {
-            std::env::split_paths(&v)
-                .filter(|p| !p.as_os_str().is_empty())
-                .collect()
-        } else {
-            default_orca_parents(&home)
-        };
+        // DeepSeek Harness (dsh)
+        let mut dsh_dirs = Vec::new();
+        for key in ["DSH_SESSIONS_DIR", "DSH_HOME"] {
+            for root in env_paths(key, &home) {
+                push_root_with_subdirs(&mut dsh_dirs, root, &["sessions"], true);
+            }
+        }
+        push_unique(&mut dsh_dirs, home.join(".dsh/sessions"));
 
-        let mut cowork_dirs = Vec::new();
+        // Trae / Coco
+        let mut trae_dirs = Vec::new();
+        for key in ["TRAE_SESSIONS_DIR", "TRAE_HOME", "COCO_HOME"] {
+            for root in env_paths(key, &home) {
+                push_root_with_subdirs(&mut trae_dirs, root, &["sessions"], true);
+            }
+        }
         #[cfg(target_os = "macos")]
         {
-            cowork_dirs.push(home.join("Library/Application Support/Claude-3p/local-agent-mode-sessions"));
-            cowork_dirs.push(home.join("Library/Application Support/Claude/local-agent-mode-sessions"));
-        }
-        #[cfg(target_os = "linux")]
-        {
-            cowork_dirs.push(home.join(".config/Claude-3p/local-agent-mode-sessions"));
-            cowork_dirs.push(home.join(".config/Claude/local-agent-mode-sessions"));
+            push_unique(&mut trae_dirs, home.join("Library/Caches/coco/sessions"));
+            push_unique(
+                &mut trae_dirs,
+                home.join("Library/Application Support/Trae/sessions"),
+            );
         }
         #[cfg(target_os = "windows")]
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            cowork_dirs.push(PathBuf::from(&appdata).join("Claude-3p/local-agent-mode-sessions"));
-            cowork_dirs.push(PathBuf::from(&appdata).join("Claude/local-agent-mode-sessions"));
-        }
-
-        let mut trae_dirs = Vec::new();
-        #[cfg(target_os = "macos")]
         {
-            trae_dirs.push(home.join("Library/Caches/coco/sessions"));
+            for k in ["LOCALAPPDATA", "APPDATA"] {
+                if let Ok(base) = std::env::var(k) {
+                    if !base.trim().is_empty() {
+                        let base_p = PathBuf::from(base.trim());
+                        push_unique(&mut trae_dirs, base_p.join("coco/sessions"));
+                        push_unique(&mut trae_dirs, base_p.join("Trae/sessions"));
+                        push_unique(&mut trae_dirs, base_p.join("Trae CN/sessions"));
+                    }
+                }
+            }
         }
-        trae_dirs.push(home.join(".trae/sessions"));
-        trae_dirs.push(home.join(".coco/sessions"));
+        push_unique(&mut trae_dirs, home.join(".trae/sessions"));
+        push_unique(&mut trae_dirs, home.join(".coco/sessions"));
 
-        let xdg_data = std::env::var("XDG_DATA_HOME")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"));
+        // OpenCode
+        let mut opencode_dirs = Vec::new();
+        for root in env_paths("OPENCODE_DATA_DIR", &home) {
+            push_root_with_subdirs(
+                &mut opencode_dirs,
+                root,
+                &["storage/message", "opencode/storage/message"],
+                true,
+            );
+        }
+        if let Ok(xdg_data) = std::env::var("XDG_DATA_HOME") {
+            let trimmed = xdg_data.trim();
+            if !trimmed.is_empty() {
+                push_unique(
+                    &mut opencode_dirs,
+                    expand_user_path(trimmed, &home).join("opencode/storage/message"),
+                );
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            for k in ["LOCALAPPDATA", "APPDATA"] {
+                if let Ok(base) = std::env::var(k) {
+                    if !base.trim().is_empty() {
+                        push_unique(
+                            &mut opencode_dirs,
+                            PathBuf::from(base.trim()).join("opencode/storage/message"),
+                        );
+                    }
+                }
+            }
+        }
+        push_unique(&mut opencode_dirs, home.join(".local/share/opencode/storage/message"));
+
+        // Gemini CLI
+        for key in ["GEMINI_CLI_HOME", "GEMINI_HOME"] {
+            for root in env_paths(key, &home) {
+                push_root_with_subdirs(&mut gemini_cli_dirs, root, &["tmp", ".gemini/tmp"], true);
+            }
+        }
+        push_unique(&mut gemini_cli_dirs, gemini.join("tmp"));
 
         Self {
             antigravity_desktop_dirs: desktop_dirs,
             antigravity_cli_dirs: cli_dirs,
             orca_sessions_parents: orca_parents,
-            codex_dirs: vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")],
-            claude_dirs: vec![home.join(".claude/projects")],
+            codex_dirs,
+            claude_dirs,
             cowork_dirs,
-            dsh_dirs: vec![home.join(".dsh/sessions")],
+            dsh_dirs,
             trae_dirs,
-            opencode_dirs: vec![xdg_data.join("opencode/storage/message")],
-            gemini_cli_dirs: vec![gemini.join("tmp")],
+            opencode_dirs,
+            gemini_cli_dirs,
+            sources_config_path: Some(default_sources_config_path()),
         }
+    }
+
+    /// Returns a clone with custom entries from `sources.json` (if configured and valid) merged in.
+    /// Hot-reloaded on every discovery pass so users can add relocated drives without restarting.
+    pub fn resolved(&self) -> Self {
+        let mut cfg = self.clone();
+        let Some(ref path) = self.sources_config_path else {
+            return cfg;
+        };
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return cfg;
+        };
+        let Ok(ov) = serde_json::from_str::<SourcesOverrideFile>(&raw) else {
+            return cfg;
+        };
+        let home = home_dir();
+
+        for s in ov.antigravity {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_unique(&mut cfg.antigravity_desktop_dirs, p);
+            }
+        }
+        for s in ov.antigravity_cli {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_unique(&mut cfg.antigravity_cli_dirs, p);
+            }
+        }
+        for s in ov.orca {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_unique(&mut cfg.orca_sessions_parents, p);
+            }
+        }
+        for s in ov.codex {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_root_with_subdirs(&mut cfg.codex_dirs, p, &["sessions", "archived_sessions"], true);
+            }
+        }
+        for s in ov.claude_code {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_root_with_subdirs(&mut cfg.claude_dirs, p, &["projects"], true);
+            }
+        }
+        for s in ov.cowork {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_root_with_subdirs(&mut cfg.cowork_dirs, p, &["local-agent-mode-sessions"], true);
+            }
+        }
+        for s in ov.dsh {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_root_with_subdirs(&mut cfg.dsh_dirs, p, &["sessions"], true);
+            }
+        }
+        for s in ov.trae {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_root_with_subdirs(&mut cfg.trae_dirs, p, &["sessions"], true);
+            }
+        }
+        for s in ov.opencode {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_root_with_subdirs(
+                    &mut cfg.opencode_dirs,
+                    p,
+                    &["storage/message", "opencode/storage/message"],
+                    true,
+                );
+            }
+        }
+        for s in ov.gemini_cli {
+            let p = expand_user_path(&s, &home);
+            if !p.as_os_str().is_empty() {
+                push_root_with_subdirs(&mut cfg.gemini_cli_dirs, p, &["tmp", ".gemini/tmp"], true);
+            }
+        }
+
+        cfg
+    }
+
+    pub fn summary_roots(&self) -> Vec<(&'static str, Vec<PathBuf>)> {
+        vec![
+            ("antigravity", self.antigravity_desktop_dirs.clone()),
+            ("antigravity-cli", self.antigravity_cli_dirs.clone()),
+            ("orca", self.orca_sessions_parents.clone()),
+            ("codex", self.codex_dirs.clone()),
+            ("claude-code", self.claude_dirs.clone()),
+            ("cowork-3p", self.cowork_dirs.clone()),
+            ("deepseek-harness", self.dsh_dirs.clone()),
+            ("trae-cli", self.trae_dirs.clone()),
+            ("opencode", self.opencode_dirs.clone()),
+            ("gemini-cli", self.gemini_cli_dirs.clone()),
+        ]
     }
 }
 
+pub fn default_sources_config_path() -> PathBuf {
+    let home = home_dir();
+    if let Ok(v) = std::env::var("ATM_SOURCES_CONFIG") {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return expand_user_path(trimmed, &home);
+        }
+    }
+    let cfg_dir = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| expand_user_path(&s, &home))
+        .unwrap_or_else(|| home.join(".config"))
+        .join("agent-token-monitor");
+    cfg_dir.join("sources.json")
+}
+
 pub fn home_dir() -> PathBuf {
-    std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(v) = std::env::var("USERPROFILE") {
+            let t = v.trim();
+            if !t.is_empty() {
+                return PathBuf::from(t);
+            }
+        }
+        if let Ok(v) = std::env::var("HOME") {
+            let t = v.trim();
+            if !t.is_empty() {
+                return PathBuf::from(t);
+            }
+        }
+        if let (Ok(drive), Ok(path)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
+            let combined = format!("{}{}", drive.trim(), path.trim());
+            if !combined.is_empty() {
+                return PathBuf::from(combined);
+            }
+        }
+        PathBuf::from(".")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(v) = std::env::var("HOME") {
+            let t = v.trim();
+            if !t.is_empty() {
+                return PathBuf::from(t);
+            }
+        }
+        if let Ok(v) = std::env::var("USERPROFILE") {
+            let t = v.trim();
+            if !t.is_empty() {
+                return PathBuf::from(t);
+            }
+        }
+        PathBuf::from(".")
+    }
+}
+
+pub fn expand_user_path(raw: &str, home: &Path) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return PathBuf::new();
+    }
+
+    // Expand Windows-style %VAR% placeholders.
+    let mut expanded = String::with_capacity(trimmed.len());
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '%' {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '%') {
+                let end = i + 1 + rel_end;
+                let var_name: String = chars[i + 1..end].iter().collect();
+                if !var_name.is_empty() {
+                    if let Ok(val) = std::env::var(&var_name) {
+                        expanded.push_str(&val);
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        expanded.push(chars[i]);
+        i += 1;
+    }
+
+    // Expand leading ~ / ~/ / ~\.
+    if expanded == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = expanded.strip_prefix("~/").or_else(|| expanded.strip_prefix("~\\")) {
+        return home.join(rest);
+    }
+    PathBuf::from(expanded)
+}
+
+fn env_paths(key: &str, home: &Path) -> Vec<PathBuf> {
+    let Ok(val) = std::env::var(key) else {
+        return Vec::new();
+    };
+    std::env::split_paths(&val)
+        .filter_map(|p| {
+            let s = p.to_string_lossy();
+            let expanded = expand_user_path(&s, home);
+            if expanded.as_os_str().is_empty() {
+                None
+            } else {
+                Some(expanded)
+            }
+        })
+        .collect()
+}
+
+fn push_unique(out: &mut Vec<PathBuf>, path: PathBuf) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let norm = |p: &Path| -> String {
+        let s = p.to_string_lossy();
+        #[cfg(target_os = "windows")]
+        {
+            s.replace('\\', "/").to_lowercase()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            s.into_owned()
+        }
+    };
+    let key = norm(&path);
+    if !out.iter().any(|existing| norm(existing) == key) {
+        out.push(path);
+    }
+}
+
+fn push_root_with_subdirs(
+    out: &mut Vec<PathBuf>,
+    root: PathBuf,
+    subdirs: &[&str],
+    fallback_to_root: bool,
+) {
+    if root.as_os_str().is_empty() {
+        return;
+    }
+    let leaf = root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let already_leaf = subdirs.iter().any(|sub| {
+        sub.rsplit(['/', '\\'])
+            .next()
+            .map(|sl| sl.eq_ignore_ascii_case(&leaf))
+            .unwrap_or(false)
+    });
+    if already_leaf {
+        push_unique(out, root);
+        return;
+    }
+    let mut found_existing = false;
+    for sub in subdirs {
+        let candidate = root.join(sub);
+        if candidate.is_dir() {
+            found_existing = true;
+        }
+        push_unique(out, candidate);
+    }
+    if fallback_to_root && !found_existing {
+        push_unique(out, root);
+    }
 }
 
 fn default_orca_parents(home: &Path) -> Vec<PathBuf> {
@@ -153,7 +603,9 @@ fn default_orca_parents(home: &Path) -> Vec<PathBuf> {
         for k in ["APPDATA", "LOCALAPPDATA"] {
             if let Ok(v) = std::env::var(k) {
                 if !v.trim().is_empty() {
-                    out.push(PathBuf::from(v).join("orca/agy-sessions"));
+                    let base = PathBuf::from(v.trim());
+                    push_unique(&mut out, base.join("orca/agy-sessions"));
+                    push_unique(&mut out, base.join("Orca/agy-sessions"));
                 }
             }
         }
@@ -238,13 +690,14 @@ pub fn make_descriptor(
     } else {
         (0, 0)
     };
-    let path_key = format!(
-        "{}|{}",
-        source,
-        std::fs::canonicalize(&path)
-            .unwrap_or_else(|_| path.clone())
-            .to_string_lossy()
-    );
+    let canon = std::fs::canonicalize(&path)
+        .unwrap_or_else(|_| path.clone())
+        .to_string_lossy()
+        .into_owned();
+    #[cfg(target_os = "windows")]
+    let path_key = format!("{}|{}", source, canon.to_lowercase());
+    #[cfg(not(target_os = "windows"))]
+    let path_key = format!("{}|{}", source, canon);
     Some(FileDescriptor {
         path,
         path_key,
@@ -346,17 +799,18 @@ pub struct DiscoveryResult {
 }
 
 pub fn discover_all(cfg: &DiscoveryConfig) -> DiscoveryResult {
+    let resolved = cfg.resolved();
     let mut files = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
 
-    let (ag_files, summaries, title_fallbacks) = antigravity::discover(cfg, &mut seen_ids);
+    let (ag_files, summaries, title_fallbacks) = antigravity::discover(&resolved, &mut seen_ids);
     files.extend(ag_files);
-    files.extend(codex::discover(cfg, &mut seen_ids));
-    files.extend(claude::discover(cfg, &mut seen_ids));
-    files.extend(dsh::discover(cfg, &mut seen_ids));
-    files.extend(trae::discover(cfg, &mut seen_ids));
-    files.extend(opencode::discover(cfg, &mut seen_ids));
-    files.extend(gemini_cli::discover(cfg, &mut seen_ids));
+    files.extend(codex::discover(&resolved, &mut seen_ids));
+    files.extend(claude::discover(&resolved, &mut seen_ids));
+    files.extend(dsh::discover(&resolved, &mut seen_ids));
+    files.extend(trae::discover(&resolved, &mut seen_ids));
+    files.extend(opencode::discover(&resolved, &mut seen_ids));
+    files.extend(gemini_cli::discover(&resolved, &mut seen_ids));
 
     DiscoveryResult {
         files,
@@ -377,5 +831,90 @@ pub fn parse_file(desc: &FileDescriptor) -> ParsedFile {
         AdapterKind::Trae => trae::parse(&desc.path, &desc.source),
         AdapterKind::OpenCode => opencode::parse(&desc.path, &desc.source),
         AdapterKind::GeminiCli => gemini_cli::parse(&desc.path, &desc.source),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn sources_json_expands_tilde_env_aliases_and_subdirs() {
+        let tmp = TempDir::new().unwrap();
+        let codex_root = tmp.path().join("relocated-codex");
+        std::fs::create_dir_all(codex_root.join("sessions")).unwrap();
+        std::fs::create_dir_all(codex_root.join("archived_sessions")).unwrap();
+
+        let test_var = "ATM_TEST_RELOC_ROOT_1";
+        std::env::set_var(test_var, codex_root.to_string_lossy().as_ref());
+
+        let sources_path = tmp.path().join("sources.json");
+        let json = serde_json::json!({
+            "codex": [format!("%{test_var}%")],
+            "claude-code": ["~/my-claude"],
+            "deepseek-harness": [tmp.path().join("dsh-data").to_string_lossy()],
+            "cowork-3p": [tmp.path().join("cowork-root").join("local-agent-mode-sessions").to_string_lossy()]
+        });
+        std::fs::write(&sources_path, serde_json::to_string(&json).unwrap()).unwrap();
+
+        let mut cfg = DiscoveryConfig::empty();
+        cfg.sources_config_path = Some(sources_path);
+        let resolved = cfg.resolved();
+
+        assert!(resolved.codex_dirs.contains(&codex_root.join("sessions")));
+        assert!(resolved.codex_dirs.contains(&codex_root.join("archived_sessions")));
+        assert!(!resolved.codex_dirs.contains(&codex_root));
+
+        let home = home_dir();
+        assert!(resolved.claude_dirs.contains(&home.join("my-claude").join("projects")));
+        assert!(resolved.dsh_dirs.contains(&tmp.path().join("dsh-data").join("sessions")));
+        assert!(resolved.dsh_dirs.contains(&tmp.path().join("dsh-data")));
+        assert!(resolved
+            .cowork_dirs
+            .contains(&tmp.path().join("cowork-root").join("local-agent-mode-sessions")));
+
+        std::env::remove_var(test_var);
+    }
+
+    #[test]
+    fn discover_all_follows_directory_junction_or_symlink() {
+        let tmp = TempDir::new().unwrap();
+        let target_dir = tmp.path().join("offloaded_codex");
+        let scan_root = tmp.path().join("scan_root");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        std::fs::create_dir_all(&scan_root).unwrap();
+        std::fs::write(target_dir.join("rollout-test.jsonl"), "{}\n").unwrap();
+
+        let link_path = scan_root.join("sessions");
+        #[cfg(target_os = "windows")]
+        {
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    link_path.to_string_lossy().as_ref(),
+                    target_dir.to_string_lossy().as_ref(),
+                ])
+                .status()
+                .expect("run mklink /J");
+            assert!(status.success(), "mklink /J failed with status {status}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target_dir, &link_path).expect("create symlink");
+        }
+
+        let mut cfg = DiscoveryConfig::empty();
+        cfg.codex_dirs.push(scan_root);
+        let res = discover_all(&cfg);
+        assert_eq!(res.files.len(), 1);
+        assert_eq!(res.files[0].source, "codex");
+        assert!(res.files[0]
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "rollout-test.jsonl"));
     }
 }
