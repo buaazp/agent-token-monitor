@@ -154,19 +154,20 @@ fn nearest_step_ts(sorted_steps: &[(i64, i64)], target_idx: i64) -> i64 {
 
 pub(crate) fn sqlite_ro_uri(path: &Path) -> String {
     let raw = path.to_string_lossy();
-    let mut normalized = if let Some(rest) = raw
+    let (mut normalized, forced_win) = if let Some(rest) = raw
         .strip_prefix(r"\\?\UNC\")
         .or_else(|| raw.strip_prefix(r"\\?\unc\"))
     {
-        format!("//{rest}")
+        (format!("//{rest}"), true)
     } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_string()
+        (rest.to_string(), true)
     } else {
-        raw.into_owned()
+        (raw.into_owned(), false)
     };
 
     let bytes = normalized.as_bytes();
-    let looks_windows_path = cfg!(target_os = "windows")
+    let looks_windows_path = forced_win
+        || cfg!(target_os = "windows")
         || normalized.starts_with(r"\\")
         || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\');
     if looks_windows_path {
