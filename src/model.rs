@@ -99,6 +99,17 @@ pub struct PricingRate {
     pub output: f64,
 }
 
+/// Resolved per-call USD cost breakdown (used by Magpie real-cost enrichment and engine aggregation).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+pub struct CostBreakdown {
+    pub cost_in: f64,
+    pub cost_cache_read: f64,
+    pub cost_cache_write: f64,
+    pub cost_out: f64,
+    pub cost_total: f64,
+    pub no_cache_total: f64,
+}
+
 /// Full JSON response for `/api/stats`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatsPayload {

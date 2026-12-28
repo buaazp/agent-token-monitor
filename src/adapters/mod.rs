@@ -26,6 +26,8 @@ pub struct DiscoveryConfig {
     pub trae_dirs: Vec<PathBuf>,
     pub opencode_dirs: Vec<PathBuf>,
     pub gemini_cli_dirs: Vec<PathBuf>,
+    pub magpie_config_dir: Option<PathBuf>,
+    pub magpie_cache_dir: Option<PathBuf>,
     pub sources_config_path: Option<PathBuf>,
 }
 
@@ -57,6 +59,8 @@ struct SourcesOverrideFile {
     opencode: Vec<String>,
     #[serde(default, alias = "gemini-cli", alias = "gemini")]
     gemini_cli: Vec<String>,
+    #[serde(default)]
+    magpie: Option<String>,
 }
 
 impl DiscoveryConfig {
@@ -73,6 +77,8 @@ impl DiscoveryConfig {
             trae_dirs: Vec::new(),
             opencode_dirs: Vec::new(),
             gemini_cli_dirs: Vec::new(),
+            magpie_config_dir: None,
+            magpie_cache_dir: None,
             sources_config_path: None,
         }
     }
@@ -304,6 +310,34 @@ impl DiscoveryConfig {
         }
         push_unique(&mut gemini_cli_dirs, gemini.join("tmp"));
 
+        // Magpie config & cache directories (auto-detected, no error if absent)
+        let magpie_config_dir = std::env::var("MAGPIE_CONFIG_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| expand_user_path(&s, &home))
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| {
+                let base = std::env::var("XDG_CONFIG_HOME")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| expand_user_path(&s, &home))
+                    .unwrap_or_else(|| home.join(".config"));
+                Some(base.join("magpie"))
+            });
+        let magpie_cache_dir = std::env::var("MAGPIE_CACHE_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| expand_user_path(&s, &home))
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| {
+                let base = std::env::var("XDG_CACHE_HOME")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| expand_user_path(&s, &home))
+                    .unwrap_or_else(|| home.join(".cache"));
+                Some(base.join("magpie"))
+            });
+
         Self {
             antigravity_desktop_dirs: desktop_dirs,
             antigravity_cli_dirs: cli_dirs,
@@ -315,6 +349,8 @@ impl DiscoveryConfig {
             trae_dirs,
             opencode_dirs,
             gemini_cli_dirs,
+            magpie_config_dir,
+            magpie_cache_dir,
             sources_config_path: Some(default_sources_config_path()),
         }
     }
@@ -397,6 +433,12 @@ impl DiscoveryConfig {
             let p = expand_user_path(&s, &home);
             if !p.as_os_str().is_empty() {
                 push_root_with_subdirs(&mut cfg.gemini_cli_dirs, p, &["tmp", ".gemini/tmp"], true);
+            }
+        }
+        if let Some(m) = ov.magpie {
+            let p = expand_user_path(&m, &home);
+            if !p.as_os_str().is_empty() {
+                cfg.magpie_config_dir = Some(p);
             }
         }
 

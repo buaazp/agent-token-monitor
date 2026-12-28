@@ -88,6 +88,7 @@ fn slug_to_canonical(slug: &str) -> Option<&'static str> {
         "claude-sonnet-5-5-low" | "claude-sonnet-5.5-low" => Some("Claude Sonnet 5.5 (Low)"),
         "claude-sonnet-5-5" | "claude-sonnet-5.5" => Some("Claude Sonnet 5.5"),
         "claude-haiku-5-5" | "claude-haiku-5.5" => Some("Claude Haiku 5.5"),
+        "gpt-6.3-astra" | "gpt6.3-astra" => Some("GPT-6.3 Astra"),
         "gpt-6.2-astra" | "gpt6.2-astra" => Some("GPT-6.2 Astra"),
         "gpt-6-astra" | "gpt6-astra" => Some("GPT-6 Astra"),
         "gpt-6.2-sol" | "gpt6.2-sol" => Some("GPT-6.2 Sol"),
@@ -468,6 +469,13 @@ pub struct PricingCatalog {
     pub openrouter_synced_at: Option<String>,
 }
 
+pub const DEFAULT_FALLBACK_RATE: PricingRate = PricingRate {
+    input: 2.00,
+    cache_read: 0.10,
+    cache_write: 0.0,
+    output: 10.00,
+};
+
 impl PricingCatalog {
     pub fn load(override_path: PathBuf, openrouter_cache_path: PathBuf) -> Self {
         let mut cat = Self {
@@ -524,13 +532,23 @@ impl PricingCatalog {
         }
     }
 
-    pub fn resolve(&self, model_name: &str, model_id: &str) -> PricingRate {
+    pub fn has_override(&self, model_name: &str, model_id: &str) -> bool {
+        for key in [model_name, model_id] {
+            let k = key.trim().to_lowercase();
+            if !k.is_empty() && self.overrides.contains_key(&k) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn resolve_known(&self, model_name: &str, model_id: &str) -> Option<PricingRate> {
         // 1. User pricing.json override
         for key in [model_name, model_id] {
             let k = key.trim().to_lowercase();
             if !k.is_empty() {
                 if let Some(r) = self.overrides.get(&k) {
-                    return *r;
+                    return Some(*r);
                 }
             }
         }
@@ -540,28 +558,28 @@ impl PricingCatalog {
             let k = key.trim().to_lowercase();
             if !k.is_empty() {
                 if let Some(r) = self.openrouter_models.get(&k) {
-                    return *r;
+                    return Some(*r);
                 }
                 let stripped = k.strip_prefix("openrouter/").unwrap_or(&k);
                 if let Some(r) = self.openrouter_models.get(stripped) {
-                    return *r;
+                    return Some(*r);
                 }
             }
         }
 
         // 3. Built-in accurate defaults
         if let Some(r) = builtin_rate(model_name) {
-            return r;
+            return Some(r);
         }
         if let Some(r) = builtin_rate(model_id) {
-            return r;
+            return Some(r);
         }
-        PricingRate {
-            input: 2.00,
-            cache_read: 0.10,
-            cache_write: 0.0,
-            output: 10.00,
-        }
+        None
+    }
+
+    pub fn resolve(&self, model_name: &str, model_id: &str) -> PricingRate {
+        self.resolve_known(model_name, model_id)
+            .unwrap_or(DEFAULT_FALLBACK_RATE)
     }
 
     pub fn apply_openrouter_json(&mut self, json: &serde_json::Value) -> Result<PricingSyncResult> {
@@ -711,7 +729,8 @@ pub fn source_color(source: &str) -> &'static str {
 }
 
 pub fn model_color(name: &str, idx: usize) -> &'static str {
-    let low = name.to_lowercase();
+    let target = name.rsplit_once(" · ").map(|(_, sub)| sub).unwrap_or(name);
+    let low = target.to_lowercase();
     if low.contains("neon") && low.contains("xhigh") {
         "#0ea5e9"
     } else if low.contains("neon") {

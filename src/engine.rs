@@ -2,13 +2,15 @@ use crate::adapters::antigravity::{extract_transcript_title_only, parse_transcri
 use crate::adapters::{discover_all, parse_file, stat_identity, stat_wal, DiscoveryConfig};
 use crate::cache::ScanCache;
 use crate::fx::{FxStatus, FxStore};
+use crate::magpie::MagpieEnricher;
 use crate::model::{
-    FileDescriptor, MetaPayload, ModelRow, ParsedFile, PricingSyncResult, RecentCallRow,
-    SessionMeta, SourceSummary, StatsPayload, SummaryPayload, ToolRow, TrendBucket, UsageRecord,
-    WindowModelBreakdown, WindowRow, WindowTurnBreakdown,
+    CostBreakdown, FileDescriptor, MetaPayload, ModelRow, ParsedFile, PricingSyncResult,
+    RecentCallRow, SessionMeta, SourceSummary, StatsPayload, SummaryPayload, ToolRow, TrendBucket,
+    UsageRecord, WindowModelBreakdown, WindowRow, WindowTurnBreakdown,
 };
 use crate::pricing::{
-    model_color, source_color, source_display_name, PricingCatalog, IMAGE_GEN_UNIT_COST,
+    model_color, normalize_model_name, source_color, source_display_name, PricingCatalog,
+    IMAGE_GEN_UNIT_COST,
 };
 use crate::protobuf::parse_antigravity_summaries_db;
 use anyhow::Result;
@@ -22,6 +24,8 @@ use std::time::Instant;
 #[derive(Default, Clone)]
 struct SnapshotData {
     records: Vec<UsageRecord>,
+    magpie_costs: Vec<Option<CostBreakdown>>,
+    magpie_active: bool,
     session_meta: HashMap<(String, String), SessionMeta>,
     file_counts_by_source: HashMap<String, usize>,
     total_files: usize,
@@ -34,6 +38,7 @@ pub struct TelemetryEngine {
     cache: Mutex<ScanCache>,
     pricing: RwLock<PricingCatalog>,
     fx: RwLock<FxStore>,
+    magpie: Mutex<MagpieEnricher>,
     summary_cache: Mutex<HashMap<PathBuf, ((i64, u64, i64, u64), HashMap<String, SessionMeta>)>>,
     title_cache: Mutex<HashMap<PathBuf, ((i64, u64), String)>>,
     latest: RwLock<SnapshotData>,
@@ -53,11 +58,13 @@ impl TelemetryEngine {
         };
         let pricing = PricingCatalog::load(pricing_override_path, openrouter_cache_path);
         let fx = FxStore::load(fx_cache_path);
+        let magpie = MagpieEnricher::new(cfg.magpie_config_dir.clone(), cfg.magpie_cache_dir.clone());
         Ok(Self {
             cfg,
             cache: Mutex::new(cache),
             pricing: RwLock::new(pricing),
             fx: RwLock::new(fx),
+            magpie: Mutex::new(magpie),
             summary_cache: Mutex::new(HashMap::new()),
             title_cache: Mutex::new(HashMap::new()),
             latest: RwLock::new(SnapshotData::default()),
@@ -235,12 +242,27 @@ impl TelemetryEngine {
             deduped.push(r);
         }
 
+        // Enrich unrecognized models and Magpie routing groups with real underlying model & cost.
+        // Never mutates ScanCache's stored ParsedFile entries.
+        {
+            let mut p = self.pricing.write().unwrap();
+            p.reload_overrides_if_changed();
+        }
+        let (magpie_costs, magpie_active) = {
+            let pricing = self.pricing.read().unwrap();
+            let mut cache_guard = self.cache.lock().unwrap();
+            let mut magpie = self.magpie.lock().unwrap();
+            magpie.enrich_records(cache_guard.conn_mut(), &pricing, &mut deduped)
+        };
+
         let scan_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
         let rec_len = deduped.len();
 
         let mut latest = self.latest.write().unwrap();
         *latest = SnapshotData {
             records: deduped,
+            magpie_costs,
+            magpie_active,
             session_meta,
             file_counts_by_source,
             total_files,
@@ -316,7 +338,7 @@ impl TelemetryEngine {
             );
         }
 
-        for r in &snap.records {
+        for (idx, r) in snap.records.iter().enumerate() {
             if r.ts < start_ts || r.ts > end_ts {
                 continue;
             }
@@ -333,12 +355,12 @@ impl TelemetryEngine {
                 entry.cost_usd += icost;
                 entry.no_cache_usd += icost;
             } else {
-                let rate = pricing.resolve(&r.model, &r.model_id);
-                let (c, nc) = calc_cost(r, rate);
+                let mc = snap.magpie_costs.get(idx).copied().flatten();
+                let cb = record_cost(r, mc, &pricing);
                 entry.calls += 1;
                 entry.tokens += r.total_tokens();
-                entry.cost_usd += c;
-                entry.no_cache_usd += nc;
+                entry.cost_usd += cb.cost_total;
+                entry.no_cache_usd += cb.no_cache_total;
             }
         }
         for ss in sources_summary.values_mut() {
@@ -372,26 +394,26 @@ impl TelemetryEngine {
         let mut active_convs_5m: HashSet<(&str, &str)> = HashSet::new();
         let mut recent_15m_tokens: u64 = 0;
         let mut recent_15m_cost: f64 = 0.0;
-        let mut scoped_recs: Vec<&UsageRecord> = Vec::new();
+        let mut scoped_recs: Vec<(&UsageRecord, Option<CostBreakdown>)> = Vec::new();
 
-        for r in &snap.records {
+        for (idx, r) in snap.records.iter().enumerate() {
             if !in_scope(&r.source) {
                 continue;
             }
+            let mc = snap.magpie_costs.get(idx).copied().flatten();
             if now_ts - r.ts <= 300 {
                 active_convs_5m.insert((&r.source, &r.session_id));
             }
             if now_ts - r.ts <= 900 && r.img_count == 0 {
                 recent_15m_tokens += r.total_tokens();
-                let rate = pricing.resolve(&r.model, &r.model_id);
-                recent_15m_cost += calc_cost(r, rate).0;
+                recent_15m_cost += record_cost(r, mc, &pricing).cost_total;
             }
             if r.ts >= start_ts && r.ts <= end_ts {
-                scoped_recs.push(r);
+                scoped_recs.push((r, mc));
             }
         }
 
-        scoped_recs.sort_by_key(|r| (r.ts, r.turn_idx.unwrap_or(0)));
+        scoped_recs.sort_by_key(|(r, _)| (r.ts, r.turn_idx.unwrap_or(0)));
 
         let mut tot_calls = 0usize;
         let mut tot_imgs = 0u64;
@@ -410,7 +432,7 @@ impl TelemetryEngine {
         let mut latest_stream: Option<(i64, f64)> = None;
 
         struct ModelAcc<'a> {
-            name: &'a str,
+            name: String,
             model_id: &'a str,
             calls: usize,
             convs: HashSet<(&'a str, &'a str)>,
@@ -426,7 +448,7 @@ impl TelemetryEngine {
             c_out: f64,
             nc: f64,
         }
-        let mut by_model: HashMap<&str, ModelAcc<'_>> = HashMap::new();
+        let mut by_model: HashMap<String, ModelAcc<'_>> = HashMap::new();
 
         struct ToolAcc<'a> {
             source: &'a str,
@@ -557,17 +579,18 @@ impl TelemetryEngine {
         }
         let mut by_root: HashMap<(&str, String), WinAcc<'_>> = HashMap::new();
 
+        let scoped_refs: Vec<&UsageRecord> = scoped_recs.iter().map(|&(r, _)| r).collect();
         let mut buckets: BTreeMap<String, TrendBucket> = prebuild_trend_buckets(
             &granularity,
             start_ts,
             end_ts,
-            &scoped_recs,
+            &scoped_refs,
             tz,
         );
 
         let mut subagent_sessions: HashSet<(&str, &str)> = HashSet::new();
 
-        for &r in &scoped_recs {
+        for &(r, mc) in &scoped_recs {
             let meta_opt = snap.session_meta.get(&(r.source.clone(), r.session_id.clone()));
             let pid = meta_opt.map(|m| m.parent_id.as_str()).unwrap_or("");
             if !pid.is_empty() {
@@ -646,15 +669,13 @@ impl TelemetryEngine {
                 continue;
             }
 
-            let rate = pricing.resolve(&r.model, &r.model_id);
-            let c_in = r.input_tokens as f64 / 1e6 * rate.input;
-            let c_cr = r.cache_read_tokens as f64 / 1e6 * rate.cache_read;
-            let c_cw = r.cache_write_tokens as f64 / 1e6 * rate.cache_write;
-            let c_out = r.output_tokens as f64 / 1e6 * rate.output;
-            let c_tot = c_in + c_cr + c_cw + c_out;
-            let nc_tot = (r.input_tokens + r.cache_read_tokens + r.cache_write_tokens) as f64 / 1e6
-                * rate.input
-                + c_out;
+            let cb = record_cost(r, mc, &pricing);
+            let c_in = cb.cost_in;
+            let c_cr = cb.cost_cache_read;
+            let c_cw = cb.cost_cache_write;
+            let c_out = cb.cost_out;
+            let c_tot = cb.cost_total;
+            let nc_tot = cb.no_cache_total;
             let r_tot = r.total_tokens();
 
             tot_calls += 1;
@@ -680,9 +701,11 @@ impl TelemetryEngine {
                 }
             }
 
-            let macc = by_model.entry(&r.model).or_insert_with(|| ModelAcc {
-                name: &r.model,
-                model_id: &r.model_id,
+            let agg_model = base_model_name(&r.model);
+            let agg_model_id = base_model_id(&r.model_id);
+            let macc = by_model.entry(agg_model.clone()).or_insert_with(|| ModelAcc {
+                name: agg_model,
+                model_id: agg_model_id,
                 calls: 0,
                 convs: HashSet::new(),
                 inp: 0,
@@ -794,8 +817,9 @@ impl TelemetryEngine {
             .enumerate()
             .map(|(idx, m)| {
                 let c_tot = m.c_in + m.c_cr + m.c_cw + m.c_out;
+                let color = model_color(&m.name, idx).to_string();
                 ModelRow {
-                    name: m.name.to_string(),
+                    name: m.name,
                     model_id: m.model_id.to_string(),
                     calls: m.calls,
                     conv_count: m.convs.len(),
@@ -811,7 +835,7 @@ impl TelemetryEngine {
                     cost_cache_write: round4(m.c_cw),
                     cost_out: round4(m.c_out),
                     no_cache_usd: round4(m.nc),
-                    color: model_color(m.name, idx).to_string(),
+                    color,
                 }
             })
             .collect();
@@ -992,16 +1016,16 @@ impl TelemetryEngine {
             })
             .collect();
 
-        let mut llm_recs: Vec<&UsageRecord> = scoped_recs
+        let mut llm_recs: Vec<(&UsageRecord, Option<CostBreakdown>)> = scoped_recs
             .iter()
             .copied()
-            .filter(|r| r.img_count == 0)
+            .filter(|(r, _)| r.img_count == 0)
             .collect();
-        llm_recs.sort_by(|a, b| b.ts.cmp(&a.ts));
+        llm_recs.sort_by(|a, b| b.0.ts.cmp(&a.0.ts));
         let recent_calls: Vec<RecentCallRow> = llm_recs
             .into_iter()
             .take(50)
-            .map(|r| {
+            .map(|(r, mc)| {
                 let meta_opt = snap.session_meta.get(&(r.source.clone(), r.session_id.clone()));
                 let pid = meta_opt.map(|m| m.parent_id.as_str()).unwrap_or("");
                 let rid = if !pid.is_empty() { pid } else { &r.session_id };
@@ -1017,8 +1041,8 @@ impl TelemetryEngine {
                         rtitle = format!("{rtitle} [{aname}]");
                     }
                 }
-                let rate = pricing.resolve(&r.model, &r.model_id);
-                let (c, nc) = calc_cost(r, rate);
+                let cb = record_cost(r, mc, &pricing);
+                let (c, nc) = (cb.cost_total, cb.no_cache_total);
                 let dt = tz.timestamp_opt(r.ts, 0).single();
                 RecentCallRow {
                     ts: r.ts,
@@ -1057,7 +1081,7 @@ impl TelemetryEngine {
                 .single()
                 .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_else(|| "-".into())
-        } else if let Some(min_ts) = scoped_recs.iter().map(|r| r.ts).min() {
+        } else if let Some(min_ts) = scoped_recs.iter().map(|(r, _)| r.ts).min() {
             tz.timestamp_opt(min_ts, 0)
                 .single()
                 .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
@@ -1091,7 +1115,13 @@ impl TelemetryEngine {
                 reparsed: snap.reparsed,
                 scan_ms: snap.scan_ms,
                 active_convs_5m: active_convs_5m.len(),
-                pricing_source: pricing.source_label(),
+                pricing_source: {
+                    let mut ps = pricing.source_label();
+                    if snap.magpie_active {
+                        ps.push_str(" + magpie");
+                    }
+                    ps
+                },
                 pricing_synced_at: pricing.openrouter_synced_at.clone(),
                 sources: sources_summary,
             },
@@ -1164,14 +1194,40 @@ fn format_model_flow(models: &[String]) -> String {
     }
 }
 
-fn calc_cost(r: &UsageRecord, rate: crate::model::PricingRate) -> (f64, f64) {
-    let c = r.input_tokens as f64 / 1e6 * rate.input
-        + r.cache_read_tokens as f64 / 1e6 * rate.cache_read
-        + r.cache_write_tokens as f64 / 1e6 * rate.cache_write
-        + r.output_tokens as f64 / 1e6 * rate.output;
-    let nc = (r.input_tokens + r.cache_read_tokens + r.cache_write_tokens) as f64 / 1e6 * rate.input
-        + r.output_tokens as f64 / 1e6 * rate.output;
-    (c, nc)
+fn base_model_name(model: &str) -> String {
+    let sub = model.rsplit_once(" · ").map(|(_, s)| s).unwrap_or(model);
+    normalize_model_name(sub, 0, sub)
+}
+
+fn base_model_id(model_id: &str) -> &str {
+    model_id.rsplit_once("::").map(|(_, s)| s).unwrap_or(model_id)
+}
+
+fn record_cost(
+    r: &UsageRecord,
+    magpie_cost: Option<CostBreakdown>,
+    pricing: &PricingCatalog,
+) -> CostBreakdown {
+    if let Some(mc) = magpie_cost {
+        return mc;
+    }
+    let rate = pricing.resolve(&r.model, &r.model_id);
+    let cost_in = r.input_tokens as f64 / 1e6 * rate.input;
+    let cost_cache_read = r.cache_read_tokens as f64 / 1e6 * rate.cache_read;
+    let cost_cache_write = r.cache_write_tokens as f64 / 1e6 * rate.cache_write;
+    let cost_out = r.output_tokens as f64 / 1e6 * rate.output;
+    let cost_total = cost_in + cost_cache_read + cost_cache_write + cost_out;
+    let no_cache_total =
+        (r.input_tokens + r.cache_read_tokens + r.cache_write_tokens) as f64 / 1e6 * rate.input
+            + cost_out;
+    CostBreakdown {
+        cost_in,
+        cost_cache_read,
+        cost_cache_write,
+        cost_out,
+        cost_total,
+        no_cache_total,
+    }
 }
 
 #[inline]
@@ -1802,5 +1858,109 @@ mod tests {
         );
         assert_eq!(super::short_session_fallback("abc123456789"), "abc12345");
         assert_eq!(super::short_session_fallback("session-"), "session-");
+    }
+
+    #[test]
+    fn end_to_end_magpie_routing_group_enrichment() {
+        let tmp = TempDir::new().unwrap();
+        let dsh_dir = tmp.path().join("dsh/sessions/session-mag1");
+        std::fs::create_dir_all(&dsh_dir).unwrap();
+        let mag_dir = tmp.path().join("magpie");
+        std::fs::create_dir_all(&mag_dir).unwrap();
+
+        let now = Utc::now();
+        let ts_ms = now.timestamp_millis() - 20_000;
+        let t_rfc3339 = chrono::DateTime::from_timestamp_millis(ts_ms - 2_000)
+            .unwrap()
+            .to_rfc3339();
+
+        let dsh_lines = [
+            format!(
+                r#"{{"type":"session","version":4,"id":"session-mag1","cwd":"/tmp"}}"#
+            ),
+            format!(
+                r#"{{"type":"assistant/message","time":{ts_ms},"data":{{"usage":{{"inputTokens":10000,"cacheReadTokens":50000,"cacheWriteTokens":0,"outputTokens":1000}},"message":{{"id":"m1","source":{{"model":"group/zp"}}}}}}}}"#
+            ),
+            format!(
+                r#"{{"type":"assistant/message","time":{},"data":{{"usage":{{"inputTokens":20000,"cacheReadTokens":100000,"cacheWriteTokens":0,"outputTokens":2000}},"message":{{"id":"m2","source":{{"model":"group/smart-fast"}}}}}}}}"#,
+                ts_ms + 10_000
+            ),
+            format!(
+                r#"{{"type":"assistant/message","time":{},"data":{{"usage":{{"inputTokens":10000,"cacheReadTokens":0,"cacheWriteTokens":0,"outputTokens":1000}},"message":{{"id":"m3","source":{{"model":"gemini-4-neon-fast"}}}}}}}}"#,
+                ts_ms + 12_000
+            ),
+        ];
+        std::fs::write(dsh_dir.join("session.v4.jsonl"), dsh_lines.join("\n")).unwrap();
+
+        let t2_rfc3339 = chrono::DateTime::from_timestamp_millis(ts_ms + 8_000)
+            .unwrap()
+            .to_rfc3339();
+        std::fs::write(
+            mag_dir.join("providers.json"),
+            r#"{"groups":[{"id":"smart-fast","name":"Smart & Fast","former":["zp","smartfast"],"members":["super-relay/deepseek-v4.1-flash-1214:high","group/auto-gemini-4-neon-fast"],"rules":[{"use":"super-relay/deepseek-v4.1-flash-1214:high","intent":"fast"}]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            mag_dir.join("settings.json"),
+            r#"{"modelPrices":{"super-relay/deepseek-v4.1-flash-1214":{"input":0.15,"output":0.6,"cache_read":0.003,"cache_write":0},"ark/gemini-4-neon-fast":{"input":5.4,"output":27.0,"cache_read":0.27,"cache_write":0}},"modelNames":{"super-relay/deepseek-v4.1-flash-1214":"DeepSeek V4.1 Flash 1214","ark/gemini-4-neon-fast":"Gemini 4 Neon Fast"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            mag_dir.join("usage.jsonl"),
+            format!(
+                "{{\"t\":\"{t_rfc3339}\",\"ms\":2000,\"provider\":\"super-relay\",\"model\":\"deepseek-v4.1-flash-1214\",\"req\":\"group/zp\",\"session\":\"session-mag1\",\"in\":10000,\"out\":1000,\"cache_read\":50000,\"cache_write\":0}}\n{{\"t\":\"{t2_rfc3339}\",\"ms\":2000,\"provider\":\"ark\",\"model\":\"gemini-4-neon-fast\",\"req\":\"group/smart-fast\",\"session\":\"session-mag1\",\"in\":20000,\"out\":2000,\"cache_read\":100000,\"cache_write\":0}}\n"
+            ),
+        )
+        .unwrap();
+
+        let mut cfg = DiscoveryConfig::empty();
+        cfg.dsh_dirs.push(tmp.path().join("dsh/sessions"));
+        cfg.magpie_config_dir = Some(mag_dir);
+
+        let engine = TelemetryEngine::new(
+            cfg,
+            None,
+            tmp.path().join("pricing.json"),
+            tmp.path().join("or.json"),
+            tmp.path().join("fx.json"),
+        )
+        .unwrap();
+        let payload = engine.compute_payload("last_24h", "all", None, None, Some(8.0), true);
+
+        assert_eq!(payload.meta.pricing_source, "builtin + magpie");
+        // Models table merges routing-group entries into base underlying models.
+        assert_eq!(payload.models.len(), 2);
+        let names: HashSet<&str> = payload.models.iter().map(|m| m.name.as_str()).collect();
+        assert!(names.contains("DeepSeek V4.1 Flash 1214"));
+        assert!(names.contains("Gemini 4 Neon Fast"));
+        assert!(!names.iter().any(|n| n.contains(" · ")));
+        let neon_row = payload
+            .models
+            .iter()
+            .find(|m| m.name == "Gemini 4 Neon Fast")
+            .unwrap();
+        assert_eq!(neon_row.calls, 2);
+
+        // DeepSeek: 10k*0.15 + 50k*0.003 + 1k*0.6 = 0.00225
+        // Neon Fast (group): 20k*5.4 + 100k*0.27 + 2k*27.0 = 0.189
+        // Neon Fast (direct): 10k*5.4 + 1k*27.0 = 0.081
+        // Total ≈ 0.27225 -> rounded to 0.27
+        assert!(
+            (payload.summary.cost_total - 0.27).abs() < 0.005,
+            "cost_total={}",
+            payload.summary.cost_total
+        );
+        // Recent calls keep "Group · UnderlyingModel" labels for routing visibility.
+        assert_eq!(payload.recent_calls.len(), 3);
+        let recent_names: HashSet<&str> = payload
+            .recent_calls
+            .iter()
+            .map(|c| c.model.as_str())
+            .collect();
+        assert!(recent_names.contains("Smart & Fast · DeepSeek V4.1 Flash 1214"));
+        assert!(recent_names.contains("Smart & Fast · Gemini 4 Neon Fast"));
+        assert!(recent_names.contains("Gemini 4 Neon Fast"));
+        assert_eq!(payload.windows.len(), 1);
+        assert_eq!(payload.windows[0].model_breakdown.len(), 3);
     }
 }

@@ -2,6 +2,7 @@ pub mod adapters;
 pub mod cache;
 pub mod engine;
 pub mod fx;
+pub mod magpie;
 pub mod model;
 pub mod pricing;
 pub mod protobuf;

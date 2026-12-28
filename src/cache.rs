@@ -172,6 +172,10 @@ impl ScanCache {
         Ok(())
     }
 
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
     pub fn prune_stale(&mut self, active_keys: &HashSet<String>) -> Result<usize> {
         let stale: Vec<String> = self
             .mem
