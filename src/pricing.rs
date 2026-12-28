@@ -65,6 +65,7 @@ fn slug_to_canonical(slug: &str) -> Option<&'static str> {
         "gemini-4-neon-low" | "gemini-neon-low" => Some("Gemini 4 Neon (Low)"),
         "gemini-4-neon-xhigh" | "gemini-neon-xhigh" | "model-placeholder-m535" => Some("Gemini 4 Neon (XHigh)"),
         "gemini-4-neon-orchestrator" | "gemini-neon-orchestrator" => Some("Gemini 4 Neon (Orchestrator)"),
+        "gemini-4-neon-fast" | "gemini-neon-fast" => Some("Gemini 4 Neon Fast"),
         "gemini-helium-orchestrator" | "gemini-4-helium-orchestrator" => Some("Gemini Helium (Orchestrator)"),
         "gemini-helium-high" | "gemini-4-helium-high" | "gemini-helium" | "gemini-4-helium" => Some("Gemini Helium (High)"),
         "gemini-helium-medium" | "gemini-4-helium-medium" => Some("Gemini Helium (Medium)"),
@@ -279,6 +280,14 @@ pub fn builtin_rate(name: &str) -> Option<PricingRate> {
         });
     }
     // Exact canonical or family match
+    if low.contains("neon") && low.contains("fast") {
+        return Some(PricingRate {
+            input: 5.40,
+            cache_read: 0.27,
+            cache_write: 0.0,
+            output: 27.00,
+        });
+    }
     if low.contains("neon") {
         return Some(PricingRate {
             input: 3.00,
@@ -811,5 +820,67 @@ mod tests {
         assert_eq!(r_or.input, 2.5);
         assert_eq!(r_or.cache_read, 0.25);
         assert_eq!(r_or.output, 15.0);
+    }
+
+    #[test]
+    fn neon_fast_builtin_pricing_and_override() {
+        assert_eq!(
+            normalize_model_name("gemini-4-neon-fast", 0, "gemini-4-neon-fast"),
+            "Gemini 4 Neon Fast"
+        );
+        assert_eq!(
+            normalize_model_name("auto/gemini-4-neon-fast", 0, "auto/gemini-4-neon-fast"),
+            "auto/gemini-4-neon-fast"
+        );
+
+        let dir = TempDir::new().unwrap();
+        let override_p = dir.path().join("pricing.json");
+        let or_p = dir.path().join("openrouter.json");
+        let mut cat = PricingCatalog::load(override_p.clone(), or_p);
+
+        for (name, id) in [
+            ("auto/gemini-4-neon-fast", "auto/gemini-4-neon-fast"),
+            ("ark/gemini-4-neon-fast", "ark/gemini-4-neon-fast"),
+            ("Gemini 4 Neon Fast", "gemini-4-neon-fast"),
+        ] {
+            let r = cat.resolve(name, id);
+            assert_eq!(r.input, 5.40, "{name}");
+            assert_eq!(r.cache_read, 0.27, "{name}");
+            assert_eq!(r.cache_write, 0.0, "{name}");
+            assert_eq!(r.output, 27.00, "{name}");
+        }
+
+        let r_fast = cat.resolve("auto/gemini-4-neon-fast", "auto/gemini-4-neon-fast");
+        assert!((100_000.0 / 1e6 * r_fast.output - 2.70).abs() < 1e-9);
+
+        for (name, id) in [
+            ("auto/gemini-4-neon", "auto/gemini-4-neon"),
+            ("Gemini 4 Neon (High)", "gemini-4-neon"),
+        ] {
+            let r = cat.resolve(name, id);
+            assert_eq!(r.input, 3.00, "{name}");
+            assert_eq!(r.cache_read, 0.15, "{name}");
+            assert_eq!(r.cache_write, 0.083333, "{name}");
+            assert_eq!(r.output, 15.00, "{name}");
+            assert!((100_000.0 / 1e6 * r.output - 1.50).abs() < 1e-9);
+        }
+
+        let r_free = cat.resolve("auto/gemini-4-neon-fast:free", "auto/gemini-4-neon-fast:free");
+        assert_eq!(r_free.input, 0.0);
+        assert_eq!(r_free.cache_read, 0.0);
+        assert_eq!(r_free.cache_write, 0.0);
+        assert_eq!(r_free.output, 0.0);
+
+        std::fs::write(
+            &override_p,
+            r#"{"auto/gemini-4-neon-fast":{"input":6.0,"cache_read":0.3,"cache_write":0.1,"output":30.0}}"#,
+        )
+        .unwrap();
+        cat.reload_overrides_if_changed();
+        let r_override = cat.resolve("auto/gemini-4-neon-fast", "auto/gemini-4-neon-fast");
+        assert_eq!(r_override.input, 6.0);
+        assert_eq!(r_override.cache_read, 0.3);
+        assert_eq!(r_override.cache_write, 0.1);
+        assert_eq!(r_override.output, 30.0);
     }
 }
